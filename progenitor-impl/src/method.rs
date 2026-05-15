@@ -276,7 +276,7 @@ impl OperationResponseKind {
                 quote! { ByteStream }
             }
             OperationResponseKind::Upgrade => {
-                quote! { reqwest::Upgraded }
+                quote! { reqwest::Upgraded } // Upgrades require reqwest feature
             }
         }
     }
@@ -607,7 +607,7 @@ impl Generator {
         });
 
         let bounds = if raw_body_param {
-            quote! { <'a, B: Into<reqwest::Body> > }
+            quote! { <'a, B: Into<::bytes::Bytes> > }
         } else {
             quote! { <'a> }
         };
@@ -787,9 +787,7 @@ impl Generator {
 
         // Generate a unique Ident for internal variables
         let url_ident = unique_ident_from("url", &param_names);
-        let request_ident = unique_ident_from("request", &param_names);
         let response_ident = unique_ident_from("response", &param_names);
-        let result_ident = unique_ident_from("result", &param_names);
 
         // Generate code for query parameters.
         let query_params = method
@@ -839,10 +837,10 @@ impl Generator {
 
         let headers_size = headers.len() + 1;
         let headers_build = quote! {
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(#headers_size);
+            let mut header_map = ::http::header::HeaderMap::with_capacity(#headers_size);
             header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(#client_type::api_version()),
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(API_VERSION),
             );
 
             #(#headers)*
@@ -854,15 +852,26 @@ impl Generator {
 
         let websock_hdrs = if method.dropshot_websocket {
             quote! {
-                .header(::reqwest::header::CONNECTION, "Upgrade")
-                .header(::reqwest::header::UPGRADE, "websocket")
-                .header(::reqwest::header::SEC_WEBSOCKET_VERSION, "13")
                 .header(
-                    ::reqwest::header::SEC_WEBSOCKET_KEY,
-                    ::base64::Engine::encode(
-                        &::base64::engine::general_purpose::STANDARD,
-                        ::rand::random::<[u8; 16]>(),
-                    )
+                    ::http::header::CONNECTION,
+                    ::http::header::HeaderValue::from_static("Upgrade"),
+                )
+                .header(
+                    ::http::header::UPGRADE,
+                    ::http::header::HeaderValue::from_static("websocket"),
+                )
+                .header(
+                    ::http::header::SEC_WEBSOCKET_VERSION,
+                    ::http::header::HeaderValue::from_static("13"),
+                )
+                .header(
+                    ::http::header::SEC_WEBSOCKET_KEY,
+                    ::http::header::HeaderValue::from_str(
+                        &::base64::Engine::encode(
+                            &::base64::engine::general_purpose::STANDARD,
+                            ::rand::random::<[u8; 16]>(),
+                        )
+                    ).unwrap(),
                 )
             }
         } else {
@@ -892,40 +901,34 @@ impl Generator {
                     OperationParameterKind::Body(BodyContentType::OctetStream),
                     OperationParameterType::RawBody,
                 ) => Some(quote! {
-                    // Set the content type (this is handled by helper
-                    // functions for other MIME types).
                     .header(
-                        ::reqwest::header::CONTENT_TYPE,
-                        ::reqwest::header::HeaderValue::from_static("application/octet-stream"),
+                        ::http::header::CONTENT_TYPE,
+                        ::http::header::HeaderValue::from_static("application/octet-stream"),
                     )
-                    .body(body)
+                    .body(body.into())
                 }),
                 (
                     OperationParameterKind::Body(BodyContentType::Text(mime_type)),
                     OperationParameterType::RawBody,
                 ) => Some(quote! {
-                    // Set the content type (this is handled by helper
-                    // functions for other MIME types).
                     .header(
-                        ::reqwest::header::CONTENT_TYPE,
-                        ::reqwest::header::HeaderValue::from_static(#mime_type),
+                        ::http::header::CONTENT_TYPE,
+                        ::http::header::HeaderValue::from_static(#mime_type),
                     )
-                    .body(body)
+                    .body(body.into())
                 }),
                 (
                     OperationParameterKind::Body(BodyContentType::Json),
                     OperationParameterType::Type(_),
                 ) => Some(quote! {
-                    // Serialization errors are deferred.
                     .json(&body)
                 }),
                 (
                     OperationParameterKind::Body(BodyContentType::FormUrlencoded),
                     OperationParameterType::Type(_),
                 ) => Some(quote! {
-                    // This uses progenitor_client::RequestBuilderExt which
-                    // returns an error in the case of a serialization failure.
-                    .form_urlencoded(&body)?
+                    .form_urlencoded(&body)
+                        .map_err(|s| Error::InvalidRequest(s))?
                 }),
                 (OperationParameterKind::Body(_), _) => {
                     unreachable!("invalid body kind/type combination")
@@ -1039,13 +1042,28 @@ impl Generator {
         .then(|| {
             quote! {
                     .header(
-                        ::reqwest::header::ACCEPT,
-                        ::reqwest::header::HeaderValue::from_static(
+                        ::http::header::ACCEPT,
+                        ::http::header::HeaderValue::from_static(
                             "application/json",
                         ),
                     )
             }
         });
+
+        let http_method = match method.method.as_str() {
+            "get" => quote! { ::http::Method::GET },
+            "post" => quote! { ::http::Method::POST },
+            "put" => quote! { ::http::Method::PUT },
+            "delete" => quote! { ::http::Method::DELETE },
+            "patch" => quote! { ::http::Method::PATCH },
+            "head" => quote! { ::http::Method::HEAD },
+            "options" => quote! { ::http::Method::OPTIONS },
+            "trace" => quote! { ::http::Method::TRACE },
+            other => {
+                let m = other.to_uppercase();
+                quote! { ::http::Method::from_bytes(#m.as_bytes()).unwrap() }
+            }
+        };
 
         // Generate the catch-all case for other statuses. If the operation
         // specifies a default response, we've already generated a default
@@ -1056,113 +1074,40 @@ impl Generator {
         let default_response = match method.responses.iter().last() {
             Some(response) if response.status_code.is_default() => quote! {},
             _ => {
-                quote! { _ => Err(Error::UnexpectedResponse(#response_ident)), }
+                quote! {
+                    _ => Err(Error::UnexpectedResponse(
+                        progenitor_client::UnexpectedResponse {
+                            status: progenitor_client::HttpResponse::status(&#response_ident),
+                            headers: progenitor_client::HttpResponse::headers(&#response_ident).clone(),
+                        }
+                    )),
+                }
             }
         };
 
-        let inner = match has_inner {
-            true => quote! { &#client_value.inner, },
-            false => quote! {},
-        };
-        let pre_hook = self.settings.pre_hook.as_ref().map(|hook| {
-            quote! {
-                (#hook)(#inner &#request_ident);
-            }
-        });
-        let pre_hook_async = self.settings.pre_hook_async.as_ref().map(|hook| {
-            quote! {
-                match (#hook)(#inner &mut #request_ident).await {
-                    Ok(_) => (),
-                    Err(e) => return Err(Error::Custom(e.to_string())),
-                }
-            }
-        });
-        let post_hook = self.settings.post_hook.as_ref().map(|hook| {
-            quote! {
-                (#hook)(#inner &#result_ident);
-            }
-        });
-        let post_hook_async = self.settings.post_hook_async.as_ref().map(|hook| {
-            quote! {
-                match (#hook)(#inner &#result_ident).await {
-                    Ok(_) => (),
-                    Err(e) => return Err(Error::Custom(e.to_string())),
-                }
-            }
-        });
+        let _ = has_inner;
 
-        let operation_id = &method.operation_id;
-        let method_func = format_ident!("{}", method.method.as_str());
+        let _operation_id = &method.operation_id;
 
         let body_impl = quote! {
             #url_path
 
             #headers_build
 
-            #[allow(unused_mut)]
-            let mut #request_ident = #client_value.client
-                . #method_func (#url_ident)
+            let #response_ident = #client_value.http_client
+                .request(#http_method, #url_ident)
                 #accept_header
                 #(#body_func)*
                 #( .query(#query_params) )*
                 #headers_use
                 #websock_hdrs
-                .build()?;
+                .send()
+                .await
+                .map_err(|e| Error::CommunicationError(Box::new(e)))?;
 
-            let info = OperationInfo {
-                operation_id: #operation_id,
-            };
-
-            #pre_hook
-            #pre_hook_async
-            #client_value
-                .pre(&mut #request_ident, &info)
-                .await?;
-
-            let #result_ident = #client_value
-                .exec(#request_ident, &info)
-                .await;
-
-            #client_value
-                .post(&#result_ident, &info)
-                .await?;
-            #post_hook_async
-            #post_hook
-
-            let #response_ident = #result_ident?;
-
-            match #response_ident.status().as_u16() {
-                // These will be of the form...
-                // 201 => ResponseValue::from_response(response).await,
-                // 200..299 => ResponseValue::empty(response),
-                // TODO this kind of enumerated response isn't implemented
-                // ... or in the case of an operation with multiple
-                // successful response types...
-                // 200 => {
-                //     ResponseValue::from_response()
-                //         .await?
-                //         .map(OperationXResponse::ResponseTypeA)
-                // }
-                // 201 => {
-                //     ResponseValue::from_response()
-                //         .await?
-                //         .map(OperationXResponse::ResponseTypeB)
-                // }
+            match progenitor_client::HttpResponse::status(&#response_ident).as_u16() {
                 #(#success_response_matches)*
-
-                // This is almost identical to the success types except
-                // they are wrapped in Error::ErrorResponse...
-                // 400 => {
-                //     Err(Error::ErrorResponse(
-                //         ResponseValue::from_response(response.await?)
-                //     ))
-                // }
                 #(#error_response_matches)*
-
-                // The default response is either an Error with a known
-                // type if the operation defines a default (as above) or
-                // an Error::UnexpectedResponse...
-                // _ => Err(Error::UnexpectedResponse(response)),
                 #default_response
             }
         };
@@ -1465,7 +1410,7 @@ impl Generator {
 
                 OperationParameterType::RawBody => {
                     cloneable = false;
-                    Ok(quote! { Result<reqwest::Body, String> })
+                    Ok(quote! { Result<::bytes::Bytes, String> })
                 }
             })
             .collect::<Result<Vec<_>>>()?;
@@ -1624,11 +1569,11 @@ impl Generator {
                     OperationParameterType::RawBody => match param.kind {
                         OperationParameterKind::Body(BodyContentType::OctetStream) => {
                             let err_msg =
-                                format!("conversion to `reqwest::Body` for {} failed", param.name,);
+                                format!("conversion to `::bytes::Bytes` for {} failed", param.name,);
 
                             Ok(quote! {
                                 pub fn #param_name<B>(mut self, value: B) -> Self
-                                    where B: std::convert::TryInto<reqwest::Body>
+                                    where B: std::convert::TryInto<::bytes::Bytes>
                                 {
                                     self.#param_name = value.try_into()
                                         .map_err(|_| #err_msg.to_string());
@@ -1868,13 +1813,13 @@ impl Generator {
         Ok(quote! {
             #[doc = #struct_doc]
             #derive
-            pub struct #struct_ident<'a> {
-                #client_ident: &'a super::Client,
+            pub struct #struct_ident<'a, C: progenitor_client::HttpSend = progenitor_client::ReqwestClient> {
+                #client_ident: &'a super::Client<C>,
                 #( #param_names: #param_types, )*
             }
 
-            impl<'a> #struct_ident<'a> {
-                pub fn new(client: &'a super::Client) -> Self {
+            impl<'a, C: progenitor_client::HttpSend> #struct_ident<'a, C> {
+                pub fn new(client: &'a super::Client<C>) -> Self {
                     Self {
                         #client_ident: client,
                         #( #param_names: #param_values, )*
@@ -1915,7 +1860,7 @@ impl Generator {
         let doc = format!("{}```ignore\n{}\n```", make_doc_comment(method), eg);
 
         let sig = quote! {
-            fn #operation_id(&self) -> builder:: #struct_ident <'_>
+            fn #operation_id(&self) -> builder:: #struct_ident <'_, C>
         };
 
         let body = quote! {
@@ -1984,7 +1929,7 @@ impl Generator {
 
         let base_impl = (!base.is_empty()).then(|| {
             quote! {
-                impl Client {
+                impl<C: progenitor_client::HttpSend> Client<C> {
                     #(#base)*
                 }
             }
@@ -2007,7 +1952,7 @@ impl Generator {
                             #(#trait_methods)*
                         }
 
-                        impl #tr for Client {
+                        impl<C: progenitor_client::HttpSend> #tr for Client<C> {
                             #(#trait_impls)*
                         }
                     },

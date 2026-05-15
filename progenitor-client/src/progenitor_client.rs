@@ -8,14 +8,19 @@ use std::ops::{Deref, DerefMut};
 
 use bytes::Bytes;
 use futures_core::Stream;
-use reqwest::RequestBuilder;
 use serde::{Serialize, de::DeserializeOwned, ser::SerializeStruct};
 
+use crate::http_send::{HttpResponse, HttpSend};
+
+/// The error type used in byte streams.
+pub type StreamError = Box<dyn std::error::Error + Send + Sync>;
+
 #[cfg(not(target_arch = "wasm32"))]
-type InnerByteStream = std::pin::Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>> + Send + Sync>>;
+type InnerByteStream =
+    std::pin::Pin<Box<dyn Stream<Item = Result<Bytes, StreamError>> + Send + Sync>>;
 
 #[cfg(target_arch = "wasm32")]
-type InnerByteStream = std::pin::Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>>>>;
+type InnerByteStream = std::pin::Pin<Box<dyn Stream<Item = Result<Bytes, StreamError>>>>;
 
 /// Untyped byte stream used for both success and error responses.
 pub struct ByteStream(InnerByteStream);
@@ -48,8 +53,14 @@ impl DerefMut for ByteStream {
     }
 }
 
+/// Information about an operation, consumed by hook implementations.
+pub struct OperationInfo {
+    /// The corresponding operationId from the source OpenAPI document.
+    pub operation_id: &'static str,
+}
+
 /// Interface for which an implementation is generated for all clients.
-pub trait ClientInfo<Inner> {
+pub trait ClientState<C: HttpSend, Inner> {
     /// Get the version of this API.
     ///
     /// This string is pulled directly from the source OpenAPI document and may
@@ -59,16 +70,16 @@ pub trait ClientInfo<Inner> {
     /// Get the base URL to which requests are made.
     fn baseurl(&self) -> &str;
 
-    /// Get the internal `reqwest::Client` used to make requests.
-    fn client(&self) -> &reqwest::Client;
+    /// Get the internal HTTP client used to make requests.
+    fn http_client(&self) -> &C;
 
     /// Get the inner value of type `T` if one is specified.
     fn inner(&self) -> &Inner;
 }
 
-impl<T, Inner> ClientInfo<Inner> for &T
+impl<T, C: HttpSend, Inner> ClientState<C, Inner> for &T
 where
-    T: ClientInfo<Inner>,
+    T: ClientState<C, Inner>,
 {
     fn api_version() -> &'static str {
         T::api_version()
@@ -78,8 +89,8 @@ where
         (*self).baseurl()
     }
 
-    fn client(&self) -> &reqwest::Client {
-        (*self).client()
+    fn http_client(&self) -> &C {
+        (*self).http_client()
     }
 
     fn inner(&self) -> &Inner {
@@ -87,26 +98,35 @@ where
     }
 }
 
-/// Information about an operation, consumed by hook implementations.
-pub struct OperationInfo {
-    /// The corresponding operationId from the source OpenAPI document.
-    pub operation_id: &'static str,
+/// Backward-compatible type alias for [`ClientState`].
+///
+/// When the `reqwest` feature is enabled, this provides the original
+/// `ClientInfo<Inner>` trait with `fn client() -> &reqwest::Client`.
+#[cfg(feature = "reqwest")]
+pub trait ClientInfo<Inner>: ClientState<crate::ReqwestClient, Inner> {
+    /// Get the internal `reqwest::Client` used to make requests.
+    fn client(&self) -> &reqwest::Client {
+        &self.http_client().0
+    }
 }
+
+#[cfg(feature = "reqwest")]
+impl<T, Inner> ClientInfo<Inner> for T where T: ClientState<crate::ReqwestClient, Inner> {}
 
 /// Interface for changing the behavior of generated clients. All clients
 /// implement this for `&Client`; to override the default behavior, implement
 /// some or all of the interfaces for the `Client` type (without the
 /// reference). This mechanism relies on so-called "auto-ref specialization".
 #[allow(async_fn_in_trait, unused)]
-pub trait ClientHooks<Inner = ()>
+pub trait ClientHooks<C: HttpSend, Inner = ()>
 where
-    Self: ClientInfo<Inner>,
+    Self: ClientState<C, Inner>,
 {
     /// Runs prior to the execution of the request. This may be used to modify
     /// the request before it is transmitted.
     async fn pre<E>(
         &self,
-        request: &mut reqwest::Request,
+        request: &mut http::Request<()>,
         info: &OperationInfo,
     ) -> std::result::Result<(), Error<E>> {
         Ok(())
@@ -115,39 +135,10 @@ where
     /// Runs after completion of the request.
     async fn post<E>(
         &self,
-        result: &reqwest::Result<reqwest::Response>,
+        result: &Result<&C::Response, &C::Error>,
         info: &OperationInfo,
     ) -> std::result::Result<(), Error<E>> {
         Ok(())
-    }
-
-    /// Execute the request. Note that for almost any reasonable implementation
-    /// this will include code equivalent to this:
-    /// ```
-    /// # use progenitor_client::{ClientHooks, ClientInfo, OperationInfo};
-    /// # struct X;
-    /// # impl ClientInfo<()> for X {
-    /// #   fn api_version() -> &'static str { panic!() }
-    /// #   fn baseurl(&self) -> &str { panic!() }
-    /// #   fn client(&self) -> &reqwest::Client { panic!() }
-    /// #   fn inner(&self) -> &() { panic!() }
-    /// # }
-    /// # impl ClientHooks for X {
-    /// #   async fn exec(
-    /// #       &self,
-    /// #       request: reqwest::Request,
-    /// #       info: &OperationInfo,
-    /// #   ) -> reqwest::Result<reqwest::Response> {
-    ///         self.client().execute(request).await
-    /// #   }
-    /// # }
-    /// ```
-    async fn exec(
-        &self,
-        request: reqwest::Request,
-        info: &OperationInfo,
-    ) -> reqwest::Result<reqwest::Response> {
-        self.client().execute(request).await
     }
 }
 
@@ -157,17 +148,18 @@ where
 /// generated from the server (see [`Error::ErrorResponse`])
 pub struct ResponseValue<T> {
     inner: T,
-    status: reqwest::StatusCode,
-    headers: reqwest::header::HeaderMap,
-    // TODO cookies?
+    status: http::StatusCode,
+    headers: http::header::HeaderMap,
 }
 
 impl<T: DeserializeOwned> ResponseValue<T> {
     #[doc(hidden)]
-    pub async fn from_response<E>(response: reqwest::Response) -> Result<Self, Error<E>> {
+    pub async fn from_response<R: HttpResponse, E>(response: R) -> Result<Self, Error<E>> {
         let status = response.status();
         let headers = response.headers().clone();
-        let full = response.bytes().await.map_err(Error::ResponseBodyError)?;
+        let full = response.bytes().await.map_err(|e| {
+            Error::ResponseBodyError(Box::new(e))
+        })?;
         let inner =
             serde_json::from_slice(&full).map_err(|e| Error::InvalidResponsePayload(full, e))?;
 
@@ -179,7 +171,7 @@ impl<T: DeserializeOwned> ResponseValue<T> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "reqwest"))]
 impl ResponseValue<reqwest::Upgraded> {
     #[doc(hidden)]
     pub async fn upgrade<E: std::fmt::Debug>(
@@ -187,8 +179,11 @@ impl ResponseValue<reqwest::Upgraded> {
     ) -> Result<Self, Error<E>> {
         let status = response.status();
         let headers = response.headers().clone();
-        if status == reqwest::StatusCode::SWITCHING_PROTOCOLS {
-            let inner = response.upgrade().await.map_err(Error::InvalidUpgrade)?;
+        if status == http::StatusCode::SWITCHING_PROTOCOLS {
+            let inner = response
+                .upgrade()
+                .await
+                .map_err(|e| Error::InvalidUpgrade(Box::new(e)))?;
 
             Ok(Self {
                 inner,
@@ -196,18 +191,26 @@ impl ResponseValue<reqwest::Upgraded> {
                 headers,
             })
         } else {
-            Err(Error::UnexpectedResponse(response))
+            Err(Error::UnexpectedResponse(UnexpectedResponse {
+                status,
+                headers: headers.clone(),
+            }))
         }
     }
 }
 
 impl ResponseValue<ByteStream> {
     #[doc(hidden)]
-    pub fn stream(response: reqwest::Response) -> Self {
+    pub fn stream<R: HttpResponse>(response: R) -> Self
+    where
+        R::Error: 'static,
+    {
         let status = response.status();
         let headers = response.headers().clone();
+        let stream = response.bytes_stream();
+        let mapped: InnerByteStream = Box::pin(StreamMap { inner: stream });
         Self {
-            inner: ByteStream(Box::pin(response.bytes_stream())),
+            inner: ByteStream(mapped),
             status,
             headers,
         }
@@ -216,11 +219,9 @@ impl ResponseValue<ByteStream> {
 
 impl ResponseValue<()> {
     #[doc(hidden)]
-    pub fn empty(response: reqwest::Response) -> Self {
+    pub fn empty<R: HttpResponse>(response: R) -> Self {
         let status = response.status();
         let headers = response.headers().clone();
-        // TODO is there anything we want to do to confirm that there is no
-        // content?
         Self {
             inner: (),
             status,
@@ -233,7 +234,11 @@ impl<T> ResponseValue<T> {
     /// Creates a [`ResponseValue`] from the inner type, status, and headers.
     ///
     /// Useful for generating test fixtures.
-    pub fn new(inner: T, status: reqwest::StatusCode, headers: reqwest::header::HeaderMap) -> Self {
+    pub fn new(
+        inner: T,
+        status: http::StatusCode,
+        headers: http::header::HeaderMap,
+    ) -> Self {
         Self {
             inner,
             status,
@@ -247,12 +252,12 @@ impl<T> ResponseValue<T> {
     }
 
     /// Gets the status from this response.
-    pub fn status(&self) -> reqwest::StatusCode {
+    pub fn status(&self) -> http::StatusCode {
         self.status
     }
 
     /// Gets the headers from this response.
-    pub fn headers(&self) -> &reqwest::header::HeaderMap {
+    pub fn headers(&self) -> &http::header::HeaderMap {
         &self.headers
     }
 
@@ -260,7 +265,7 @@ impl<T> ResponseValue<T> {
     /// valid.
     pub fn content_length(&self) -> Option<u64> {
         self.headers
-            .get(reqwest::header::CONTENT_LENGTH)?
+            .get(http::header::CONTENT_LENGTH)?
             .to_str()
             .ok()?
             .parse::<u64>()
@@ -293,6 +298,32 @@ impl ResponseValue<ByteStream> {
     }
 }
 
+/// Adapter stream that maps a concrete error type to `StreamError`.
+struct StreamMap<S> {
+    inner: S,
+}
+
+impl<S, E> Stream for StreamMap<S>
+where
+    S: Stream<Item = Result<Bytes, E>> + Unpin,
+    E: std::error::Error + Send + Sync + 'static,
+{
+    type Item = Result<Bytes, StreamError>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        use std::task::Poll;
+        match std::pin::Pin::new(&mut self.inner).poll_next(cx) {
+            Poll::Ready(Some(Ok(bytes))) => Poll::Ready(Some(Ok(bytes))),
+            Poll::Ready(Some(Err(e))) => Poll::Ready(Some(Err(Box::new(e)))),
+            Poll::Ready(None) => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
 impl<T> Deref for ResponseValue<T> {
     type Target = T;
 
@@ -319,6 +350,15 @@ impl<T: std::fmt::Debug> std::fmt::Debug for ResponseValue<T> {
     }
 }
 
+/// Details about an unexpected (undocumented) HTTP response.
+#[derive(Debug)]
+pub struct UnexpectedResponse {
+    /// The HTTP status code of the unexpected response.
+    pub status: http::StatusCode,
+    /// The headers of the unexpected response.
+    pub headers: http::header::HeaderMap,
+}
+
 /// Error produced by generated client methods.
 ///
 /// The type parameter may be a struct if there's a single expected error type
@@ -329,23 +369,23 @@ pub enum Error<E = ()> {
     InvalidRequest(String),
 
     /// A server error either due to the data, or with the connection.
-    CommunicationError(reqwest::Error),
+    CommunicationError(Box<dyn std::error::Error + Send + Sync>),
 
     /// An expected response when upgrading connection.
-    InvalidUpgrade(reqwest::Error),
+    InvalidUpgrade(Box<dyn std::error::Error + Send + Sync>),
 
     /// A documented, expected error response.
     ErrorResponse(ResponseValue<E>),
 
     /// Encountered an error reading the body for an expected response.
-    ResponseBodyError(reqwest::Error),
+    ResponseBodyError(Box<dyn std::error::Error + Send + Sync>),
 
     /// An expected response code whose deserialization failed.
     InvalidResponsePayload(Bytes, serde_json::Error),
 
     /// A response not listed in the API description. This may represent a
     /// success or failure response; check `status().is_success()`.
-    UnexpectedResponse(reqwest::Response),
+    UnexpectedResponse(UnexpectedResponse),
 
     /// A custom error from a consumer-defined hook.
     Custom(String),
@@ -353,16 +393,16 @@ pub enum Error<E = ()> {
 
 impl<E> Error<E> {
     /// Returns the status code, if the error was generated from a response.
-    pub fn status(&self) -> Option<reqwest::StatusCode> {
+    pub fn status(&self) -> Option<http::StatusCode> {
         match self {
             Error::InvalidRequest(_) => None,
             Error::Custom(_) => None,
-            Error::CommunicationError(e) => e.status(),
+            Error::CommunicationError(_) => None,
             Error::ErrorResponse(rv) => Some(rv.status()),
-            Error::InvalidUpgrade(e) => e.status(),
-            Error::ResponseBodyError(e) => e.status(),
+            Error::InvalidUpgrade(_) => None,
+            Error::ResponseBodyError(_) => None,
             Error::InvalidResponsePayload(_, _) => None,
-            Error::UnexpectedResponse(r) => Some(r.status()),
+            Error::UnexpectedResponse(r) => Some(r.status),
         }
     }
 
@@ -380,18 +420,8 @@ impl<E> Error<E> {
         match self {
             Error::CommunicationError(_) => true,
             Error::ErrorResponse(rv) => is_retryable_status(rv.status()),
-            Error::UnexpectedResponse(r) => is_retryable_status(r.status()),
-            Error::InvalidUpgrade(e) | Error::ResponseBodyError(e) => {
-                // We expect InvalidUpgrade and ResponseBodyError to be 2xx
-                // statuses.
-                //
-                // * If they are 2xx statuses, is_retryable_status returns
-                //   false so there's no harm in checking.
-                // * In the unlikely case that they are not 2xx statuses
-                //   (e.g., the error type was created outside of Progenitor),
-                //   it is appropriate to check for retryability.
-                e.status().is_some_and(is_retryable_status)
-            }
+            Error::UnexpectedResponse(r) => is_retryable_status(r.status),
+            Error::InvalidUpgrade(_) | Error::ResponseBodyError(_) => false,
             Error::InvalidRequest(_) => false,
             Error::InvalidResponsePayload(_, _) => false,
             Error::Custom(_) => false,
@@ -430,14 +460,15 @@ impl<E> From<std::convert::Infallible> for Error<E> {
     }
 }
 
+#[cfg(feature = "reqwest")]
 impl<E> From<reqwest::Error> for Error<E> {
     fn from(e: reqwest::Error) -> Self {
-        Self::CommunicationError(e)
+        Self::CommunicationError(Box::new(e))
     }
 }
 
-impl<E> From<reqwest::header::InvalidHeaderValue> for Error<E> {
-    fn from(e: reqwest::header::InvalidHeaderValue) -> Self {
+impl<E> From<http::header::InvalidHeaderValue> for Error<E> {
+    fn from(e: http::header::InvalidHeaderValue) -> Self {
         Self::InvalidRequest(e.to_string())
     }
 }
@@ -529,9 +560,9 @@ where
 {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Error::CommunicationError(e) => Some(e),
-            Error::InvalidUpgrade(e) => Some(e),
-            Error::ResponseBodyError(e) => Some(e),
+            Error::CommunicationError(e) => Some(&**e),
+            Error::InvalidUpgrade(e) => Some(&**e),
+            Error::ResponseBodyError(e) => Some(&**e),
             Error::InvalidResponsePayload(_b, e) => Some(e),
             _ => None,
         }
@@ -540,13 +571,13 @@ where
 
 /// Returns `true` if the given HTTP status code is considered transient and
 /// worth retrying.
-fn is_retryable_status(status: reqwest::StatusCode) -> bool {
+fn is_retryable_status(status: http::StatusCode) -> bool {
     matches!(
         status,
-        reqwest::StatusCode::TOO_MANY_REQUESTS
-            | reqwest::StatusCode::BAD_GATEWAY
-            | reqwest::StatusCode::SERVICE_UNAVAILABLE
-            | reqwest::StatusCode::GATEWAY_TIMEOUT
+        http::StatusCode::TOO_MANY_REQUESTS
+            | http::StatusCode::BAD_GATEWAY
+            | http::StatusCode::SERVICE_UNAVAILABLE
+            | http::StatusCode::GATEWAY_TIMEOUT
     )
 }
 
@@ -568,25 +599,6 @@ const PATH_SET: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
 /// Percent encode input string.
 pub fn encode_path(pc: &str) -> String {
     percent_encoding::utf8_percent_encode(pc, PATH_SET).to_string()
-}
-
-#[doc(hidden)]
-pub trait RequestBuilderExt<E> {
-    fn form_urlencoded<T: Serialize + ?Sized>(self, body: &T) -> Result<RequestBuilder, Error<E>>;
-}
-
-impl<E> RequestBuilderExt<E> for RequestBuilder {
-    fn form_urlencoded<T: Serialize + ?Sized>(self, body: &T) -> Result<Self, Error<E>> {
-        Ok(self
-            .header(
-                reqwest::header::CONTENT_TYPE,
-                reqwest::header::HeaderValue::from_static("application/x-www-form-urlencoded"),
-            )
-            .body(
-                serde_urlencoded::to_string(body)
-                    .map_err(|_| Error::InvalidRequest("failed to serialize body".to_string()))?,
-            ))
-    }
 }
 
 #[doc(hidden)]
@@ -670,8 +682,6 @@ where
     where
         T: ?Sized + Serialize,
     {
-        // Serialize the value through self which will proxy into the inner
-        // Serializer as appropriate.
         value.serialize(self)
     }
 
@@ -689,9 +699,6 @@ where
         _variant_index: u32,
         variant: &'static str,
     ) -> Result<Self::Ok, Self::Error> {
-        // A query parameter with a list of enumerated values will produce an
-        // enum with unit variants. We treat these as scalar values, ignoring
-        // the unit variant wrapper.
         variant.serialize(self)
     }
 
@@ -716,11 +723,6 @@ where
     where
         T: ?Sized + Serialize,
     {
-        // As with serde_json, we treat a newtype variant like a struct with a
-        // single field. This may seem a little weird, but if an OpenAPI
-        // document were to specify a query parameter whose schema was a oneOf
-        // whose elements were objects with a single field, the user would end
-        // up with an enum like this as a parameter.
         let mut map = self.inner.serialize_struct(name, 1)?;
         map.serialize_field(variant, value)?;
         map.end()

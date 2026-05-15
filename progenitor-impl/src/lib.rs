@@ -374,7 +374,7 @@ impl Generator {
 
         let types = self.type_space.to_stream();
 
-        let (inner_type, inner_fn_value) = match self.settings.inner_type.as_ref() {
+        let (_inner_type, _inner_fn_value) = match self.settings.inner_type.as_ref() {
             Some(inner_type) => (inner_type.clone(), quote! { &self.inner }),
             None => (quote! { () }, quote! { &() }),
         };
@@ -424,16 +424,16 @@ impl Generator {
             #[allow(unused_imports)]
             pub use progenitor_client::{
                 ByteStream,
-                ClientInfo,
                 Error,
                 ResponseValue,
             };
             #[allow(unused_imports)]
             use progenitor_client::{
                 encode_path,
-                ClientHooks,
+                HttpSend,
+                HttpRequestBuilder,
+                HttpResponse,
                 OperationInfo,
-                RequestBuilderExt,
             };
 
             /// Types used as operation parameters and responses.
@@ -444,9 +444,9 @@ impl Generator {
 
             #[derive(Clone, Debug)]
             #[doc = #client_docstring]
-            pub struct Client {
+            pub struct Client<C: progenitor_client::HttpSend = progenitor_client::ReqwestClient> {
                 pub(crate) baseurl: String,
-                pub(crate) client: reqwest::Client,
+                pub(crate) http_client: C,
                 #inner_property
             }
 
@@ -488,31 +488,47 @@ impl Generator {
                 ) -> Self {
                     Self {
                         baseurl: baseurl.to_string(),
-                        client,
+                        http_client: progenitor_client::ReqwestClient::new(client),
                         #inner_value
                     }
                 }
             }
 
-            impl ClientInfo<#inner_type> for Client {
-                fn api_version() -> &'static str {
-                    #version_str
+            /// The API version from the OpenAPI spec.
+            pub const API_VERSION: &str = #version_str;
+
+            impl<C: progenitor_client::HttpSend> Client<C> {
+                /// Construct a new client with a custom HTTP client
+                /// implementing the [`HttpSend`] trait.
+                ///
+                /// This enables using alternative HTTP backends such as
+                /// tower services.
+                ///
+                /// `baseurl` is the base URL to which requests are made,
+                /// and should include a scheme and hostname, as well as port
+                /// and a path stem if applicable.
+                pub fn new_with_http(
+                    baseurl: &str,
+                    http_client: C,
+                    #inner_parameter
+                ) -> Self {
+                    Self {
+                        baseurl: baseurl.to_string(),
+                        http_client,
+                        #inner_value
+                    }
                 }
 
-                fn baseurl(&self) -> &str {
+                /// Get the base URL to which requests are made.
+                pub fn baseurl(&self) -> &str {
                     self.baseurl.as_str()
                 }
 
-                fn client(&self) -> &reqwest::Client {
-                    &self.client
-                }
-
-                fn inner(&self) -> &#inner_type {
-                    #inner_fn_value
+                /// Get a reference to the underlying HTTP client.
+                pub fn http_client(&self) -> &C {
+                    &self.http_client
                 }
             }
-
-            impl ClientHooks<#inner_type> for &Client {}
 
             #operation_code
         };
@@ -536,7 +552,7 @@ impl Generator {
 
         let out = quote! {
             #[allow(clippy::all)]
-            impl Client {
+            impl<C: progenitor_client::HttpSend> Client<C> {
                 #(#methods)*
             }
 
@@ -565,7 +581,7 @@ impl Generator {
             .collect::<Vec<_>>();
 
         let out = quote! {
-            impl Client {
+            impl<C: progenitor_client::HttpSend> Client<C> {
                 #(#builder_methods)*
             }
 
@@ -577,12 +593,13 @@ impl Generator {
                 use super::{
                     encode_path,
                     ByteStream,
-                    ClientInfo,
-                    ClientHooks,
                     Error,
+                    HttpSend,
+                    HttpRequestBuilder,
+                    HttpResponse,
                     OperationInfo,
-                    RequestBuilderExt,
                     ResponseValue,
+                    API_VERSION,
                 };
 
                 #(#builder_struct)*
@@ -625,12 +642,13 @@ impl Generator {
                 use super::{
                     encode_path,
                     ByteStream,
-                    ClientInfo,
-                    ClientHooks,
                     Error,
+                    HttpSend,
+                    HttpRequestBuilder,
+                    HttpResponse,
                     OperationInfo,
-                    RequestBuilderExt,
                     ResponseValue,
+                    API_VERSION,
                 };
 
                 #(#builder_struct)*

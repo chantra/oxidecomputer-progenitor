@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
-use progenitor_client::{encode_path, ClientHooks, OperationInfo, RequestBuilderExt};
+use progenitor_client::{encode_path, HttpRequestBuilder, HttpResponse, HttpSend, OperationInfo};
 #[allow(unused_imports)]
-pub use progenitor_client::{ByteStream, ClientInfo, Error, ResponseValue};
+pub use progenitor_client::{ByteStream, Error, ResponseValue};
 /// Types used as operation parameters and responses.
 #[allow(clippy::all)]
 pub mod types {
@@ -197,9 +197,9 @@ pub mod types {
 ///Client for pagination-demo
 ///
 ///Version: 9000.0.0
-pub struct Client {
+pub struct Client<C: progenitor_client::HttpSend = progenitor_client::ReqwestClient> {
     pub(crate) baseurl: String,
-    pub(crate) client: reqwest::Client,
+    pub(crate) http_client: C,
 }
 
 impl Client {
@@ -230,31 +230,42 @@ impl Client {
     pub fn new_with_client(baseurl: &str, client: reqwest::Client) -> Self {
         Self {
             baseurl: baseurl.to_string(),
-            client,
+            http_client: progenitor_client::ReqwestClient::new(client),
         }
     }
 }
 
-impl ClientInfo<()> for Client {
-    fn api_version() -> &'static str {
-        "9000.0.0"
+/// The API version from the OpenAPI spec.
+pub const API_VERSION: &str = "9000.0.0";
+impl<C: progenitor_client::HttpSend> Client<C> {
+    /// Construct a new client with a custom HTTP client
+    /// implementing the [`HttpSend`] trait.
+    ///
+    /// This enables using alternative HTTP backends such as
+    /// tower services.
+    ///
+    /// `baseurl` is the base URL to which requests are made,
+    /// and should include a scheme and hostname, as well as port
+    /// and a path stem if applicable.
+    pub fn new_with_http(baseurl: &str, http_client: C) -> Self {
+        Self {
+            baseurl: baseurl.to_string(),
+            http_client,
+        }
     }
 
-    fn baseurl(&self) -> &str {
+    /// Get the base URL to which requests are made.
+    pub fn baseurl(&self) -> &str {
         self.baseurl.as_str()
     }
 
-    fn client(&self) -> &reqwest::Client {
-        &self.client
-    }
-
-    fn inner(&self) -> &() {
-        &()
+    /// Get a reference to the underlying HTTP client.
+    pub fn http_client(&self) -> &C {
+        &self.http_client
     }
 }
 
-impl ClientHooks<()> for &Client {}
-impl Client {
+impl<C: progenitor_client::HttpSend> Client<C> {
     ///Sends a `POST` request to `/`
     ///
     ///```ignore
@@ -263,7 +274,7 @@ impl Client {
     ///    .send()
     ///    .await;
     /// ```
-    pub fn default_params(&self) -> builder::DefaultParams<'_> {
+    pub fn default_params(&self) -> builder::DefaultParams<'_, C> {
         builder::DefaultParams::new(self)
     }
 }
@@ -274,20 +285,20 @@ pub mod builder {
     use super::types;
     #[allow(unused_imports)]
     use super::{
-        encode_path, ByteStream, ClientHooks, ClientInfo, Error, OperationInfo, RequestBuilderExt,
-        ResponseValue,
+        encode_path, ByteStream, Error, HttpRequestBuilder, HttpResponse, HttpSend, OperationInfo,
+        ResponseValue, API_VERSION,
     };
     ///Builder for [`Client::default_params`]
     ///
     ///[`Client::default_params`]: super::Client::default_params
     #[derive(Debug, Clone)]
-    pub struct DefaultParams<'a> {
-        client: &'a super::Client,
+    pub struct DefaultParams<'a, C: progenitor_client::HttpSend = progenitor_client::ReqwestClient> {
+        client: &'a super::Client<C>,
         body: Result<types::builder::BodyWithDefaults, String>,
     }
 
-    impl<'a> DefaultParams<'a> {
-        pub fn new(client: &'a super::Client) -> Self {
+    impl<'a, C: progenitor_client::HttpSend> DefaultParams<'a, C> {
+        pub fn new(client: &'a super::Client<C>) -> Self {
             Self {
                 client: client,
                 body: Ok(::std::default::Default::default()),
@@ -323,26 +334,20 @@ pub mod builder {
                 .and_then(|v| types::BodyWithDefaults::try_from(v).map_err(|e| e.to_string()))
                 .map_err(Error::InvalidRequest)?;
             let url = format!("{}/", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+            let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
             header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(API_VERSION),
             );
-            #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .post(url)
+            let response = client
+                .http_client
+                .request(::http::Method::POST, url)
                 .json(&body)
                 .headers(header_map)
-                .build()?;
-            let info = OperationInfo {
-                operation_id: "default_params",
-            };
-            client.pre(&mut request, &info).await?;
-            let result = client.exec(request, &info).await;
-            client.post(&result, &info).await?;
-            let response = result?;
-            match response.status().as_u16() {
+                .send()
+                .await
+                .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+            match progenitor_client::HttpResponse::status(&response).as_u16() {
                 200..=299 => Ok(ResponseValue::stream(response)),
                 _ => Err(Error::ErrorResponse(ResponseValue::stream(response))),
             }

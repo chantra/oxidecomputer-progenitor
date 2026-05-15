@@ -5,7 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bytes = { workspace = true }
 chrono = { version = "0.4", features = ["serde"] }
+http = { workspace = true }
 progenitor-client = { path = "../progenitor-client" }
 reqwest = { version = "0.13.3", features = ["json", "query", "stream"] }
 base64 = "0.22"

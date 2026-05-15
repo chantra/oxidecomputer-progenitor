@@ -698,7 +698,9 @@ name = "example-build"
 version = "0.0.1"
 dependencies = [
  "base64",
+ "bytes",
  "chrono",
+ "http",
  "prettyplease",
  "progenitor",
  "progenitor-client",
@@ -714,7 +716,9 @@ dependencies = [
 name = "example-macro"
 version = "0.0.1"
 dependencies = [
+ "bytes",
  "chrono",
+ "http",
  "progenitor",
  "reqwest",
  "schemars",
@@ -726,7 +730,9 @@ dependencies = [
 name = "example-out-dir"
 version = "0.0.1"
 dependencies = [
+ "bytes",
  "chrono",
+ "http",
  "progenitor",
  "reqwest",
  "serde",
@@ -738,7 +744,9 @@ name = "example-wasm"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "bytes",
  "chrono",
+ "http",
  "prettyplease",
  "progenitor",
  "progenitor-client",
@@ -1760,8 +1768,10 @@ name = "progenitor"
 version = "0.14.0"
 dependencies = [
  "base64",
+ "bytes",
  "chrono",
  "futures",
+ "http",
  "percent-encoding",
  "progenitor-client",
  "progenitor-impl",
@@ -1782,11 +1792,16 @@ version = "0.14.0"
 dependencies = [
  "bytes",
  "futures-core",
+ "http",
+ "http-body",
+ "http-body-util",
  "percent-encoding",
  "reqwest",
  "serde",
  "serde_json",
  "serde_urlencoded",
+ "tokio",
+ "tower-service",
  "url",
  "uuid",
 ]
