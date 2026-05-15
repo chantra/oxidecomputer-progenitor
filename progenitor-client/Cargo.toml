@@ -7,15 +7,29 @@ license.workspace = true
 repository = "https://github.com/oxidecomputer/progenitor.git"
 description = "An OpenAPI client generator - client support"
 
+[features]
+default = ["reqwest"]
+reqwest = ["dep:reqwest"]
+tower = ["dep:tower-service", "dep:http-body", "dep:http-body-util"]
+
 [dependencies]
 bytes = { workspace = true }
 futures-core = { workspace = true }
+http = { workspace = true }
 percent-encoding = { workspace = true }
-reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_urlencoded = { workspace = true }
 
+# Optional: reqwest (default)
+reqwest = { workspace = true, optional = true }
+
+# Optional: tower
+tower-service = { workspace = true, optional = true }
+http-body = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+
 [dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 url = { workspace = true }
 uuid = { workspace = true }

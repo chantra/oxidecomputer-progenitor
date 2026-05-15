@@ -21,8 +21,10 @@ progenitor-macro = { workspace = true, optional = true }
 
 [dev-dependencies]
 base64 = { workspace = true }
+bytes = { workspace = true }
 chrono = { workspace = true }
 futures = { workspace = true }
+http = { workspace = true }
 percent-encoding = { workspace = true }
 rand = { workspace = true }
 regress = { workspace = true }

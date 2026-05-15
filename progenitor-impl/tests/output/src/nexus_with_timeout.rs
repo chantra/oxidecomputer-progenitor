@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
-use progenitor_client::{encode_path, ClientHooks, OperationInfo, RequestBuilderExt};
+use progenitor_client::{encode_path, HttpRequestBuilder, HttpResponse, HttpSend, OperationInfo};
 #[allow(unused_imports)]
-pub use progenitor_client::{ByteStream, ClientInfo, Error, ResponseValue};
+pub use progenitor_client::{ByteStream, Error, ResponseValue};
 /// Types used as operation parameters and responses.
 #[allow(clippy::all)]
 pub mod types {
@@ -12871,9 +12871,9 @@ pub mod types {
 ///API for interacting with the Oxide control plane
 ///
 ///Version: 0.0.1
-pub struct Client {
+pub struct Client<C: progenitor_client::HttpSend = progenitor_client::ReqwestClient> {
     pub(crate) baseurl: String,
-    pub(crate) client: reqwest::Client,
+    pub(crate) http_client: C,
 }
 
 impl Client {
@@ -12904,32 +12904,43 @@ impl Client {
     pub fn new_with_client(baseurl: &str, client: reqwest::Client) -> Self {
         Self {
             baseurl: baseurl.to_string(),
-            client,
+            http_client: progenitor_client::ReqwestClient::new(client),
         }
     }
 }
 
-impl ClientInfo<()> for Client {
-    fn api_version() -> &'static str {
-        "0.0.1"
+/// The API version from the OpenAPI spec.
+pub const API_VERSION: &str = "0.0.1";
+impl<C: progenitor_client::HttpSend> Client<C> {
+    /// Construct a new client with a custom HTTP client
+    /// implementing the [`HttpSend`] trait.
+    ///
+    /// This enables using alternative HTTP backends such as
+    /// tower services.
+    ///
+    /// `baseurl` is the base URL to which requests are made,
+    /// and should include a scheme and hostname, as well as port
+    /// and a path stem if applicable.
+    pub fn new_with_http(baseurl: &str, http_client: C) -> Self {
+        Self {
+            baseurl: baseurl.to_string(),
+            http_client,
+        }
     }
 
-    fn baseurl(&self) -> &str {
+    /// Get the base URL to which requests are made.
+    pub fn baseurl(&self) -> &str {
         self.baseurl.as_str()
     }
 
-    fn client(&self) -> &reqwest::Client {
-        &self.client
-    }
-
-    fn inner(&self) -> &() {
-        &()
+    /// Get a reference to the underlying HTTP client.
+    pub fn http_client(&self) -> &C {
+        &self.http_client
     }
 }
 
-impl ClientHooks<()> for &Client {}
 #[allow(clippy::all)]
-impl Client {
+impl<C: progenitor_client::HttpSend> Client<C> {
     ///Fetch a disk by id
     ///
     ///Use `GET /v1/disks/{disk}` instead
@@ -12944,29 +12955,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "disk_view_by_id",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -12974,7 +12979,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -12990,29 +13000,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "image_view_by_id",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13020,7 +13024,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13036,29 +13045,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_view_by_id",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13066,7 +13069,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13082,29 +13090,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_network_interface_view_by_id",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13112,7 +13114,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13130,29 +13137,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_view_by_id",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13160,7 +13161,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13178,29 +13184,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_view_by_id",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13208,7 +13208,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13224,29 +13229,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "snapshot_view_by_id",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13254,7 +13253,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13270,29 +13274,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_router_route_view_by_id",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13300,7 +13298,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13316,29 +13319,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_router_view_by_id",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13346,7 +13343,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13362,29 +13364,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_subnet_view_by_id",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13392,7 +13388,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13408,29 +13409,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_view_by_id",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13438,7 +13433,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13454,26 +13454,21 @@ impl Client {
         body: &'a types::DeviceAuthRequest,
     ) -> Result<ResponseValue<ByteStream>, Error<ByteStream>> {
         let url = format!("{}/device/auth", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .form_urlencoded(&body)?
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
+            .form_urlencoded(&body)
+            .map_err(|s| Error::InvalidRequest(s))?
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "device_auth_request",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200..=299 => Ok(ResponseValue::stream(response)),
             _ => Err(Error::ErrorResponse(ResponseValue::stream(response))),
         }
@@ -13492,30 +13487,24 @@ impl Client {
         body: &'a types::DeviceAuthVerify,
     ) -> Result<ResponseValue<()>, Error<types::Error>> {
         let url = format!("{}/device/confirm", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "device_auth_confirm",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13523,7 +13512,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13538,26 +13532,21 @@ impl Client {
         body: &'a types::DeviceAccessTokenRequest,
     ) -> Result<ResponseValue<ByteStream>, Error<ByteStream>> {
         let url = format!("{}/device/token", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
-            .form_urlencoded(&body)?
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
+            .form_urlencoded(&body)
+            .map_err(|s| Error::InvalidRequest(s))?
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "device_access_token",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200..=299 => Ok(ResponseValue::stream(response)),
             _ => Err(Error::ErrorResponse(ResponseValue::stream(response))),
         }
@@ -13579,18 +13568,17 @@ impl Client {
         sort_by: Option<types::IdSortMode>,
     ) -> Result<ResponseValue<types::GroupResultsPage>, Error<types::Error>> {
         let url = format!("{}/groups", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -13599,15 +13587,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "group_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13615,7 +13598,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13664,30 +13652,24 @@ impl Client {
         body: &'a types::SpoofLoginBody,
     ) -> Result<ResponseValue<()>, Error<types::Error>> {
         let url = format!("{}/login", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "login_spoof",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13695,7 +13677,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13712,26 +13699,20 @@ impl Client {
             self.baseurl,
             encode_path(&silo_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "login_local",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200..=299 => Ok(ResponseValue::stream(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13739,7 +13720,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13760,21 +13746,19 @@ impl Client {
             encode_path(&silo_name.to_string()),
             encode_path(&provider_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self.client.get(url).headers(header_map).build()?;
-        let info = OperationInfo {
-            operation_id: "login_saml_begin",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
+            .headers(header_map)
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200..=299 => Ok(ResponseValue::stream(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13782,14 +13766,19 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
     ///Authenticate a user (i.e., log in) via SAML
     ///
     ///Sends a `POST` request to `/login/{silo_name}/saml/{provider_name}`
-    pub async fn login_saml<'a, B: Into<reqwest::Body>>(
+    pub async fn login_saml<'a, B: Into<::bytes::Bytes>>(
         &'a self,
         silo_name: &'a types::Name,
         provider_name: &'a types::Name,
@@ -13801,30 +13790,24 @@ impl Client {
             encode_path(&silo_name.to_string()),
             encode_path(&provider_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::CONTENT_TYPE,
-                ::reqwest::header::HeaderValue::from_static("application/octet-stream"),
+                ::http::header::CONTENT_TYPE,
+                ::http::header::HeaderValue::from_static("application/octet-stream"),
             )
-            .body(body)
+            .body(body.into())
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "login_saml",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200..=299 => Ok(ResponseValue::stream(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13832,36 +13815,35 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
     ///Sends a `POST` request to `/logout`
     pub async fn logout<'a>(&'a self) -> Result<ResponseValue<()>, Error<types::Error>> {
         let url = format!("{}/logout", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "logout",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13869,7 +13851,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13891,18 +13878,17 @@ impl Client {
         sort_by: Option<types::NameOrIdSortMode>,
     ) -> Result<ResponseValue<types::OrganizationResultsPage>, Error<types::Error>> {
         let url = format!("{}/organizations", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -13911,15 +13897,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -13927,7 +13908,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -13983,30 +13969,24 @@ impl Client {
         body: &'a types::OrganizationCreate,
     ) -> Result<ResponseValue<types::Organization>, Error<types::Error>> {
         let url = format!("{}/organizations", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14014,7 +13994,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14035,29 +14020,23 @@ impl Client {
             self.baseurl,
             encode_path(&organization_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14065,7 +14044,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14088,30 +14072,24 @@ impl Client {
             self.baseurl,
             encode_path(&organization_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14119,7 +14097,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14140,29 +14123,23 @@ impl Client {
             self.baseurl,
             encode_path(&organization_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14170,7 +14147,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14191,29 +14173,23 @@ impl Client {
             self.baseurl,
             encode_path(&organization_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_policy_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14221,7 +14197,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14244,30 +14225,24 @@ impl Client {
             self.baseurl,
             encode_path(&organization_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_policy_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14275,7 +14250,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14303,18 +14283,17 @@ impl Client {
             self.baseurl,
             encode_path(&organization_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -14323,15 +14302,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14339,7 +14313,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14406,30 +14385,24 @@ impl Client {
             self.baseurl,
             encode_path(&organization_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14437,7 +14410,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14462,29 +14440,23 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14492,7 +14464,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14519,30 +14496,24 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14550,7 +14521,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14575,29 +14551,23 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14605,7 +14575,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14637,18 +14612,17 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -14657,15 +14631,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "disk_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14673,7 +14642,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14750,30 +14724,24 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "disk_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14781,7 +14749,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14805,29 +14778,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&disk_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "disk_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14835,7 +14802,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14857,29 +14829,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&disk_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "disk_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14887,7 +14853,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -14926,18 +14897,17 @@ impl Client {
             encode_path(&disk_name.to_string()),
             encode_path(&metric_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("end_time", &end_time))
             .query(&progenitor_client::QueryParam::new("limit", &limit))
@@ -14950,15 +14920,10 @@ impl Client {
                 &start_time,
             ))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "disk_metrics_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -14966,7 +14931,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -15068,18 +15038,17 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -15088,15 +15057,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "image_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -15104,7 +15068,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -15184,30 +15153,24 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "image_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -15215,7 +15178,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -15239,29 +15207,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&image_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "image_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -15269,7 +15231,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -15295,29 +15262,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&image_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "image_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -15325,7 +15286,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -15355,18 +15321,17 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -15375,15 +15340,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -15391,7 +15351,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -15469,30 +15434,24 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -15500,7 +15459,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -15524,29 +15488,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -15554,7 +15512,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -15576,29 +15539,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -15606,7 +15563,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -15642,18 +15604,17 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -15662,15 +15623,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_disk_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -15678,7 +15634,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -15765,30 +15726,24 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_disk_attach",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             202u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -15796,7 +15751,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -15821,30 +15781,24 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_disk_detach",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             202u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -15852,7 +15806,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -15874,29 +15833,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_external_ip_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -15904,7 +15857,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -15929,30 +15887,24 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_migrate",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -15960,7 +15912,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -15994,18 +15951,17 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -16014,15 +15970,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_network_interface_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -16030,7 +15981,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16114,30 +16070,24 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_network_interface_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -16145,7 +16095,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16169,29 +16124,23 @@ impl Client {
             encode_path(&instance_name.to_string()),
             encode_path(&interface_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_network_interface_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -16199,7 +16148,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16224,30 +16178,24 @@ impl Client {
             encode_path(&instance_name.to_string()),
             encode_path(&interface_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_network_interface_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -16255,7 +16203,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16284,29 +16237,23 @@ impl Client {
             encode_path(&instance_name.to_string()),
             encode_path(&interface_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_network_interface_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -16314,7 +16261,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16338,29 +16290,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_reboot",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             202u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -16368,7 +16314,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16411,18 +16362,17 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new(
                 "from_start",
@@ -16434,15 +16384,10 @@ impl Client {
                 &most_recent,
             ))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_serial_console",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -16450,7 +16395,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16474,37 +16424,46 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .headers(header_map)
-            .header(::reqwest::header::CONNECTION, "Upgrade")
-            .header(::reqwest::header::UPGRADE, "websocket")
-            .header(::reqwest::header::SEC_WEBSOCKET_VERSION, "13")
             .header(
-                ::reqwest::header::SEC_WEBSOCKET_KEY,
-                ::base64::Engine::encode(
+                ::http::header::CONNECTION,
+                ::http::header::HeaderValue::from_static("Upgrade"),
+            )
+            .header(
+                ::http::header::UPGRADE,
+                ::http::header::HeaderValue::from_static("websocket"),
+            )
+            .header(
+                ::http::header::SEC_WEBSOCKET_VERSION,
+                ::http::header::HeaderValue::from_static("13"),
+            )
+            .header(
+                ::http::header::SEC_WEBSOCKET_KEY,
+                ::http::header::HeaderValue::from_str(&::base64::Engine::encode(
                     &::base64::engine::general_purpose::STANDARD,
                     ::rand::random::<[u8; 16]>(),
-                ),
+                ))
+                .unwrap(),
             )
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_serial_console_stream",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             101u16 => ResponseValue::upgrade(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16528,35 +16487,39 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .headers(header_map)
-            .header(::reqwest::header::CONNECTION, "Upgrade")
-            .header(::reqwest::header::UPGRADE, "websocket")
-            .header(::reqwest::header::SEC_WEBSOCKET_VERSION, "13")
             .header(
-                ::reqwest::header::SEC_WEBSOCKET_KEY,
-                ::base64::Engine::encode(
+                ::http::header::CONNECTION,
+                ::http::header::HeaderValue::from_static("Upgrade"),
+            )
+            .header(
+                ::http::header::UPGRADE,
+                ::http::header::HeaderValue::from_static("websocket"),
+            )
+            .header(
+                ::http::header::SEC_WEBSOCKET_VERSION,
+                ::http::header::HeaderValue::from_static("13"),
+            )
+            .header(
+                ::http::header::SEC_WEBSOCKET_KEY,
+                ::http::header::HeaderValue::from_str(&::base64::Engine::encode(
                     &::base64::engine::general_purpose::STANDARD,
                     ::rand::random::<[u8; 16]>(),
-                ),
+                ))
+                .unwrap(),
             )
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_serial_console_stream_v2",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             101u16 => ResponseValue::upgrade(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -16564,7 +16527,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16588,29 +16556,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_start",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             202u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -16618,7 +16580,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16642,29 +16609,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&instance_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_stop",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             202u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -16672,7 +16633,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16697,29 +16663,23 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_policy_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -16727,7 +16687,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16752,30 +16717,24 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_policy_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -16783,7 +16742,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16813,18 +16777,17 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -16833,15 +16796,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "snapshot_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -16849,7 +16807,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16927,30 +16890,24 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "snapshot_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -16958,7 +16915,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -16980,29 +16942,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&snapshot_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "snapshot_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17010,7 +16966,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -17032,29 +16993,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&snapshot_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "snapshot_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17062,7 +17017,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -17092,18 +17052,17 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -17112,15 +17071,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17128,7 +17082,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -17203,30 +17162,24 @@ impl Client {
             encode_path(&organization_name.to_string()),
             encode_path(&project_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17234,7 +17187,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -17256,29 +17214,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&vpc_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17286,7 +17238,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -17309,30 +17266,24 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&vpc_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17340,7 +17291,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -17362,29 +17318,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&vpc_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17392,7 +17342,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -17414,29 +17369,23 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&vpc_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_firewall_rules_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17444,7 +17393,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -17467,30 +17421,24 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&vpc_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_firewall_rules_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17498,7 +17446,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -17532,18 +17485,17 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&vpc_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -17552,15 +17504,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_router_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17568,7 +17515,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -17652,30 +17604,24 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&vpc_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_router_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17683,7 +17629,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -17707,29 +17658,23 @@ impl Client {
             encode_path(&vpc_name.to_string()),
             encode_path(&router_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_router_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17737,7 +17682,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -17762,30 +17712,24 @@ impl Client {
             encode_path(&vpc_name.to_string()),
             encode_path(&router_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_router_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17793,7 +17737,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -17817,29 +17766,23 @@ impl Client {
             encode_path(&vpc_name.to_string()),
             encode_path(&router_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_router_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17847,7 +17790,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -17886,18 +17834,17 @@ impl Client {
             encode_path(&vpc_name.to_string()),
             encode_path(&router_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -17906,15 +17853,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_router_route_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -17922,7 +17864,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18015,30 +17962,24 @@ impl Client {
             encode_path(&vpc_name.to_string()),
             encode_path(&router_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_router_route_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18046,7 +17987,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18072,29 +18018,23 @@ impl Client {
             encode_path(&router_name.to_string()),
             encode_path(&route_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_router_route_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18102,7 +18042,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18129,30 +18074,24 @@ impl Client {
             encode_path(&router_name.to_string()),
             encode_path(&route_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_router_route_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18160,7 +18099,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18186,29 +18130,23 @@ impl Client {
             encode_path(&router_name.to_string()),
             encode_path(&route_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_router_route_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18216,7 +18154,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18250,18 +18193,17 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&vpc_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -18270,15 +18212,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_subnet_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18286,7 +18223,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18370,30 +18312,24 @@ impl Client {
             encode_path(&project_name.to_string()),
             encode_path(&vpc_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_subnet_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18401,7 +18337,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18425,29 +18366,23 @@ impl Client {
             encode_path(&vpc_name.to_string()),
             encode_path(&subnet_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_subnet_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18455,7 +18390,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18480,30 +18420,24 @@ impl Client {
             encode_path(&vpc_name.to_string()),
             encode_path(&subnet_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_subnet_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18511,7 +18445,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18535,29 +18474,23 @@ impl Client {
             encode_path(&vpc_name.to_string()),
             encode_path(&subnet_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_subnet_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18565,7 +18498,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18602,18 +18540,17 @@ impl Client {
             encode_path(&vpc_name.to_string()),
             encode_path(&subnet_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -18622,15 +18559,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "vpc_subnet_list_network_interfaces",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18638,7 +18570,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18715,29 +18652,23 @@ impl Client {
         &'a self,
     ) -> Result<ResponseValue<types::SiloRolePolicy>, Error<types::Error>> {
         let url = format!("{}/policy", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "policy_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18745,7 +18676,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18757,30 +18693,24 @@ impl Client {
         body: &'a types::SiloRolePolicy,
     ) -> Result<ResponseValue<types::SiloRolePolicy>, Error<types::Error>> {
         let url = format!("{}/policy", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "policy_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18788,7 +18718,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18806,18 +18741,17 @@ impl Client {
         page_token: Option<&'a str>,
     ) -> Result<ResponseValue<types::RoleResultsPage>, Error<types::Error>> {
         let url = format!("{}/roles", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -18825,15 +18759,10 @@ impl Client {
                 &page_token,
             ))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "role_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18841,7 +18770,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18897,29 +18831,23 @@ impl Client {
             self.baseurl,
             encode_path(&role_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "role_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18927,7 +18855,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18938,29 +18871,23 @@ impl Client {
         &'a self,
     ) -> Result<ResponseValue<types::User>, Error<types::Error>> {
         let url = format!("{}/session/me", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "session_me",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -18968,7 +18895,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -18988,18 +18920,17 @@ impl Client {
         sort_by: Option<types::IdSortMode>,
     ) -> Result<ResponseValue<types::GroupResultsPage>, Error<types::Error>> {
         let url = format!("{}/session/me/groups", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -19008,15 +18939,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "session_me_groups",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19024,7 +18950,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19085,18 +19016,17 @@ impl Client {
         sort_by: Option<types::NameSortMode>,
     ) -> Result<ResponseValue<types::SshKeyResultsPage>, Error<types::Error>> {
         let url = format!("{}/session/me/sshkeys", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -19105,15 +19035,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "session_sshkey_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19121,7 +19046,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19176,30 +19106,24 @@ impl Client {
         body: &'a types::SshKeyCreate,
     ) -> Result<ResponseValue<types::SshKey>, Error<types::Error>> {
         let url = format!("{}/session/me/sshkeys", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "session_sshkey_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19207,7 +19131,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19226,29 +19155,23 @@ impl Client {
             self.baseurl,
             encode_path(&ssh_key_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "session_sshkey_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19256,7 +19179,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19275,29 +19203,23 @@ impl Client {
             self.baseurl,
             encode_path(&ssh_key_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "session_sshkey_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19305,7 +19227,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19321,29 +19248,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_image_view_by_id",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19351,7 +19272,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19367,29 +19293,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "ip_pool_view_by_id",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19397,7 +19317,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19413,29 +19338,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "silo_view_by_id",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19443,7 +19362,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19467,18 +19391,17 @@ impl Client {
         sort_by: Option<types::NameSortMode>,
     ) -> Result<ResponseValue<types::CertificateResultsPage>, Error<types::Error>> {
         let url = format!("{}/system/certificates", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -19487,15 +19410,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "certificate_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19503,7 +19421,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19562,30 +19485,24 @@ impl Client {
         body: &'a types::CertificateCreate,
     ) -> Result<ResponseValue<types::Certificate>, Error<types::Error>> {
         let url = format!("{}/system/certificates", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "certificate_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19593,7 +19510,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19611,29 +19533,23 @@ impl Client {
             self.baseurl,
             encode_path(&certificate.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "certificate_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19641,7 +19557,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19659,29 +19580,23 @@ impl Client {
             self.baseurl,
             encode_path(&certificate.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "certificate_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19689,7 +19604,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19709,18 +19629,17 @@ impl Client {
         sort_by: Option<types::IdSortMode>,
     ) -> Result<ResponseValue<types::PhysicalDiskResultsPage>, Error<types::Error>> {
         let url = format!("{}/system/hardware/disks", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -19729,15 +19648,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "physical_disk_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19745,7 +19659,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19805,18 +19724,17 @@ impl Client {
         sort_by: Option<types::IdSortMode>,
     ) -> Result<ResponseValue<types::RackResultsPage>, Error<types::Error>> {
         let url = format!("{}/system/hardware/racks", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -19825,15 +19743,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "rack_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19841,7 +19754,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19899,29 +19817,23 @@ impl Client {
             self.baseurl,
             encode_path(&rack_id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "rack_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19929,7 +19841,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -19949,18 +19866,17 @@ impl Client {
         sort_by: Option<types::IdSortMode>,
     ) -> Result<ResponseValue<types::SledResultsPage>, Error<types::Error>> {
         let url = format!("{}/system/hardware/sleds", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -19969,15 +19885,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "sled_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -19985,7 +19896,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20043,29 +19959,23 @@ impl Client {
             self.baseurl,
             encode_path(&sled_id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "sled_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20073,7 +19983,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20099,18 +20014,17 @@ impl Client {
             self.baseurl,
             encode_path(&sled_id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -20119,15 +20033,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "sled_physical_disk_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20135,7 +20044,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20202,18 +20116,17 @@ impl Client {
         sort_by: Option<types::NameSortMode>,
     ) -> Result<ResponseValue<types::GlobalImageResultsPage>, Error<types::Error>> {
         let url = format!("{}/system/images", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -20222,15 +20135,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_image_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20238,7 +20146,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20297,30 +20210,24 @@ impl Client {
         body: &'a types::GlobalImageCreate,
     ) -> Result<ResponseValue<types::GlobalImage>, Error<types::Error>> {
         let url = format!("{}/system/images", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_image_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20328,7 +20235,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20346,29 +20258,23 @@ impl Client {
             self.baseurl,
             encode_path(&image_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_image_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20376,7 +20282,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20396,29 +20307,23 @@ impl Client {
             self.baseurl,
             encode_path(&image_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_image_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20426,7 +20331,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20446,18 +20356,17 @@ impl Client {
         sort_by: Option<types::NameOrIdSortMode>,
     ) -> Result<ResponseValue<types::IpPoolResultsPage>, Error<types::Error>> {
         let url = format!("{}/system/ip-pools", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -20466,15 +20375,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "ip_pool_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20482,7 +20386,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20533,30 +20442,24 @@ impl Client {
         body: &'a types::IpPoolCreate,
     ) -> Result<ResponseValue<types::IpPool>, Error<types::Error>> {
         let url = format!("{}/system/ip-pools", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "ip_pool_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20564,7 +20467,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20580,29 +20488,23 @@ impl Client {
             self.baseurl,
             encode_path(&pool_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "ip_pool_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20610,7 +20512,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20627,30 +20534,24 @@ impl Client {
             self.baseurl,
             encode_path(&pool_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "ip_pool_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20658,7 +20559,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20674,29 +20580,23 @@ impl Client {
             self.baseurl,
             encode_path(&pool_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "ip_pool_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20704,7 +20604,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20730,18 +20635,17 @@ impl Client {
             self.baseurl,
             encode_path(&pool_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -20749,15 +20653,10 @@ impl Client {
                 &page_token,
             ))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "ip_pool_range_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20765,7 +20664,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20824,30 +20728,24 @@ impl Client {
             self.baseurl,
             encode_path(&pool_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "ip_pool_range_add",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20855,7 +20753,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20872,30 +20775,24 @@ impl Client {
             self.baseurl,
             encode_path(&pool_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "ip_pool_range_remove",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20903,7 +20800,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20914,29 +20816,23 @@ impl Client {
         &'a self,
     ) -> Result<ResponseValue<types::IpPool>, Error<types::Error>> {
         let url = format!("{}/system/ip-pools-service", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "ip_pool_service_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20944,7 +20840,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -20964,18 +20865,17 @@ impl Client {
         page_token: Option<&'a str>,
     ) -> Result<ResponseValue<types::IpPoolRangeResultsPage>, Error<types::Error>> {
         let url = format!("{}/system/ip-pools-service/ranges", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -20983,15 +20883,10 @@ impl Client {
                 &page_token,
             ))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "ip_pool_service_range_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -20999,7 +20894,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21051,30 +20951,24 @@ impl Client {
         body: &'a types::IpRange,
     ) -> Result<ResponseValue<types::IpPoolRange>, Error<types::Error>> {
         let url = format!("{}/system/ip-pools-service/ranges/add", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "ip_pool_service_range_add",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21082,7 +20976,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21094,30 +20993,24 @@ impl Client {
         body: &'a types::IpRange,
     ) -> Result<ResponseValue<()>, Error<types::Error>> {
         let url = format!("{}/system/ip-pools-service/ranges/remove", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "ip_pool_service_range_remove",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21125,7 +21018,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21155,18 +21053,17 @@ impl Client {
             self.baseurl,
             encode_path(&metric_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("end_time", &end_time))
             .query(&progenitor_client::QueryParam::new("id", &id))
@@ -21180,15 +21077,10 @@ impl Client {
                 &start_time,
             ))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_metric",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21196,7 +21088,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21207,29 +21104,23 @@ impl Client {
         &'a self,
     ) -> Result<ResponseValue<types::FleetRolePolicy>, Error<types::Error>> {
         let url = format!("{}/system/policy", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_policy_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21237,7 +21128,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21249,30 +21145,24 @@ impl Client {
         body: &'a types::FleetRolePolicy,
     ) -> Result<ResponseValue<types::FleetRolePolicy>, Error<types::Error>> {
         let url = format!("{}/system/policy", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_policy_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21280,7 +21170,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21300,18 +21195,17 @@ impl Client {
         sort_by: Option<types::IdSortMode>,
     ) -> Result<ResponseValue<types::SagaResultsPage>, Error<types::Error>> {
         let url = format!("{}/system/sagas", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -21320,15 +21214,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "saga_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21336,7 +21225,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21391,29 +21285,23 @@ impl Client {
             self.baseurl,
             encode_path(&saga_id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "saga_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21421,7 +21309,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21443,18 +21336,17 @@ impl Client {
         sort_by: Option<types::NameOrIdSortMode>,
     ) -> Result<ResponseValue<types::SiloResultsPage>, Error<types::Error>> {
         let url = format!("{}/system/silos", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -21463,15 +21355,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "silo_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21479,7 +21366,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21532,30 +21424,24 @@ impl Client {
         body: &'a types::SiloCreate,
     ) -> Result<ResponseValue<types::Silo>, Error<types::Error>> {
         let url = format!("{}/system/silos", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "silo_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21563,7 +21449,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21584,29 +21475,23 @@ impl Client {
             self.baseurl,
             encode_path(&silo_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "silo_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21614,7 +21499,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21635,29 +21525,23 @@ impl Client {
             self.baseurl,
             encode_path(&silo_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "silo_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21665,7 +21549,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21691,18 +21580,17 @@ impl Client {
             self.baseurl,
             encode_path(&silo_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -21711,15 +21599,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "silo_identity_provider_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21727,7 +21610,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21796,30 +21684,24 @@ impl Client {
             self.baseurl,
             encode_path(&silo_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "local_idp_user_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21827,7 +21709,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21850,29 +21737,23 @@ impl Client {
             encode_path(&silo_name.to_string()),
             encode_path(&user_id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "local_idp_user_delete",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21880,7 +21761,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21909,30 +21795,24 @@ impl Client {
             encode_path(&silo_name.to_string()),
             encode_path(&user_id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "local_idp_user_set_password",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21940,7 +21820,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -21962,30 +21847,24 @@ impl Client {
             self.baseurl,
             encode_path(&silo_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "saml_identity_provider_create",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -21993,7 +21872,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -22016,29 +21900,23 @@ impl Client {
             encode_path(&silo_name.to_string()),
             encode_path(&provider_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "saml_identity_provider_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -22046,7 +21924,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -22065,29 +21948,23 @@ impl Client {
             self.baseurl,
             encode_path(&silo_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "silo_policy_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -22095,7 +21972,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -22116,30 +21998,24 @@ impl Client {
             self.baseurl,
             encode_path(&silo_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "silo_policy_update",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -22147,7 +22023,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -22173,18 +22054,17 @@ impl Client {
             self.baseurl,
             encode_path(&silo_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -22193,15 +22073,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "silo_users_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -22209,7 +22084,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -22272,29 +22152,23 @@ impl Client {
             encode_path(&silo_name.to_string()),
             encode_path(&user_id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "silo_user_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -22302,7 +22176,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -22322,18 +22201,17 @@ impl Client {
         sort_by: Option<types::NameSortMode>,
     ) -> Result<ResponseValue<types::UserBuiltinResultsPage>, Error<types::Error>> {
         let url = format!("{}/system/user", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -22342,15 +22220,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_user_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -22358,7 +22231,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -22417,29 +22295,23 @@ impl Client {
             self.baseurl,
             encode_path(&user_name.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_user_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -22447,7 +22319,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -22465,18 +22342,17 @@ impl Client {
         page_token: Option<&'a str>,
     ) -> Result<ResponseValue<types::TimeseriesSchemaResultsPage>, Error<types::Error>> {
         let url = format!("{}/timeseries/schema", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -22484,15 +22360,10 @@ impl Client {
                 &page_token,
             ))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "timeseries_schema_get",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -22500,7 +22371,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -22558,18 +22434,17 @@ impl Client {
         sort_by: Option<types::IdSortMode>,
     ) -> Result<ResponseValue<types::UserResultsPage>, Error<types::Error>> {
         let url = format!("{}/users", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -22578,15 +22453,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "user_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -22594,7 +22464,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -22657,18 +22532,17 @@ impl Client {
         sort_by: Option<types::NameOrIdSortMode>,
     ) -> Result<ResponseValue<types::DiskResultsPage>, Error<types::Error>> {
         let url = format!("{}/v1/disks", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -22682,15 +22556,10 @@ impl Client {
             .query(&progenitor_client::QueryParam::new("project", &project))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "disk_list_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -22698,7 +22567,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -22755,18 +22629,17 @@ impl Client {
         body: &'a types::DiskCreate,
     ) -> Result<ResponseValue<types::Disk>, Error<types::Error>> {
         let url = format!("{}/v1/disks", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .query(&progenitor_client::QueryParam::new(
@@ -22775,15 +22648,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("project", &project))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "disk_create_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -22791,7 +22659,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -22809,18 +22682,17 @@ impl Client {
             self.baseurl,
             encode_path(&disk.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new(
                 "organization",
@@ -22828,15 +22700,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("project", &project))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "disk_view_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -22844,7 +22711,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -22862,18 +22734,17 @@ impl Client {
             self.baseurl,
             encode_path(&disk.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new(
                 "organization",
@@ -22881,15 +22752,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("project", &project))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "disk_delete_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -22897,7 +22763,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -22921,18 +22792,17 @@ impl Client {
         sort_by: Option<types::NameOrIdSortMode>,
     ) -> Result<ResponseValue<types::InstanceResultsPage>, Error<types::Error>> {
         let url = format!("{}/v1/instances", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -22946,15 +22816,10 @@ impl Client {
             .query(&progenitor_client::QueryParam::new("project", &project))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_list_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -22962,7 +22827,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23020,18 +22890,17 @@ impl Client {
         body: &'a types::InstanceCreate,
     ) -> Result<ResponseValue<types::Instance>, Error<types::Error>> {
         let url = format!("{}/v1/instances", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .query(&progenitor_client::QueryParam::new(
@@ -23040,15 +22909,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("project", &project))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_create_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23056,7 +22920,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23074,18 +22943,17 @@ impl Client {
             self.baseurl,
             encode_path(&instance.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new(
                 "organization",
@@ -23093,15 +22961,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("project", &project))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_view_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23109,7 +22972,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23127,18 +22995,17 @@ impl Client {
             self.baseurl,
             encode_path(&instance.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new(
                 "organization",
@@ -23146,15 +23013,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("project", &project))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_delete_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23162,7 +23024,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23192,18 +23059,17 @@ impl Client {
             self.baseurl,
             encode_path(&instance.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -23217,15 +23083,10 @@ impl Client {
             .query(&progenitor_client::QueryParam::new("project", &project))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_disk_list_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23233,7 +23094,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23304,18 +23170,17 @@ impl Client {
             self.baseurl,
             encode_path(&instance.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .query(&progenitor_client::QueryParam::new(
@@ -23324,15 +23189,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("project", &project))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_disk_attach_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             202u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23340,7 +23200,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23359,18 +23224,17 @@ impl Client {
             self.baseurl,
             encode_path(&instance.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .query(&progenitor_client::QueryParam::new(
@@ -23379,15 +23243,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("project", &project))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_disk_detach_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             202u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23395,7 +23254,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23414,18 +23278,17 @@ impl Client {
             self.baseurl,
             encode_path(&instance.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .query(&progenitor_client::QueryParam::new(
@@ -23434,15 +23297,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("project", &project))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_migrate_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23450,7 +23308,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23468,18 +23331,17 @@ impl Client {
             self.baseurl,
             encode_path(&instance.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new(
                 "organization",
@@ -23487,15 +23349,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("project", &project))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_reboot_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             202u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23503,7 +23360,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23540,18 +23402,17 @@ impl Client {
             self.baseurl,
             encode_path(&instance.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new(
                 "from_start",
@@ -23568,15 +23429,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("project", &project))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_serial_console_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23584,7 +23440,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23603,40 +23464,44 @@ impl Client {
             self.baseurl,
             encode_path(&instance.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .query(&progenitor_client::QueryParam::new(
                 "organization",
                 &organization,
             ))
             .query(&progenitor_client::QueryParam::new("project", &project))
             .headers(header_map)
-            .header(::reqwest::header::CONNECTION, "Upgrade")
-            .header(::reqwest::header::UPGRADE, "websocket")
-            .header(::reqwest::header::SEC_WEBSOCKET_VERSION, "13")
             .header(
-                ::reqwest::header::SEC_WEBSOCKET_KEY,
-                ::base64::Engine::encode(
+                ::http::header::CONNECTION,
+                ::http::header::HeaderValue::from_static("Upgrade"),
+            )
+            .header(
+                ::http::header::UPGRADE,
+                ::http::header::HeaderValue::from_static("websocket"),
+            )
+            .header(
+                ::http::header::SEC_WEBSOCKET_VERSION,
+                ::http::header::HeaderValue::from_static("13"),
+            )
+            .header(
+                ::http::header::SEC_WEBSOCKET_KEY,
+                ::http::header::HeaderValue::from_str(&::base64::Engine::encode(
                     &::base64::engine::general_purpose::STANDARD,
                     ::rand::random::<[u8; 16]>(),
-                ),
+                ))
+                .unwrap(),
             )
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_serial_console_stream_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             101u16 => ResponseValue::upgrade(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23644,7 +23509,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23662,18 +23532,17 @@ impl Client {
             self.baseurl,
             encode_path(&instance.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new(
                 "organization",
@@ -23681,15 +23550,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("project", &project))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_start_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             202u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23697,7 +23561,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23715,18 +23584,17 @@ impl Client {
             self.baseurl,
             encode_path(&instance.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new(
                 "organization",
@@ -23734,15 +23602,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("project", &project))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "instance_stop_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             202u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23750,7 +23613,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23770,18 +23638,17 @@ impl Client {
         sort_by: Option<types::NameOrIdSortMode>,
     ) -> Result<ResponseValue<types::OrganizationResultsPage>, Error<types::Error>> {
         let url = format!("{}/v1/organizations", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -23790,15 +23657,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_list_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23806,7 +23668,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23858,30 +23725,24 @@ impl Client {
         body: &'a types::OrganizationCreate,
     ) -> Result<ResponseValue<types::Organization>, Error<types::Error>> {
         let url = format!("{}/v1/organizations", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_create_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23889,7 +23750,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23905,29 +23771,23 @@ impl Client {
             self.baseurl,
             encode_path(&organization.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_view_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23935,7 +23795,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23952,30 +23817,24 @@ impl Client {
             self.baseurl,
             encode_path(&organization.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_update_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -23983,7 +23842,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -23999,29 +23863,23 @@ impl Client {
             self.baseurl,
             encode_path(&organization.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_delete_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24029,7 +23887,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24045,29 +23908,23 @@ impl Client {
             self.baseurl,
             encode_path(&organization.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_policy_view_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24075,7 +23932,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24092,30 +23954,24 @@ impl Client {
             self.baseurl,
             encode_path(&organization.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "organization_policy_update_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24123,7 +23979,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24145,18 +24006,17 @@ impl Client {
         sort_by: Option<types::NameOrIdSortMode>,
     ) -> Result<ResponseValue<types::ProjectResultsPage>, Error<types::Error>> {
         let url = format!("{}/v1/projects", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -24169,15 +24029,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_list_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24185,7 +24040,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24239,18 +24099,17 @@ impl Client {
         body: &'a types::ProjectCreate,
     ) -> Result<ResponseValue<types::Project>, Error<types::Error>> {
         let url = format!("{}/v1/projects", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .query(&progenitor_client::QueryParam::new(
@@ -24258,15 +24117,10 @@ impl Client {
                 &organization,
             ))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_create_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             201u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24274,7 +24128,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24291,33 +24150,27 @@ impl Client {
             self.baseurl,
             encode_path(&project.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new(
                 "organization",
                 &organization,
             ))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_view_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24325,7 +24178,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24343,18 +24201,17 @@ impl Client {
             self.baseurl,
             encode_path(&project.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .query(&progenitor_client::QueryParam::new(
@@ -24362,15 +24219,10 @@ impl Client {
                 &organization,
             ))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_update_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24378,7 +24230,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24395,33 +24252,27 @@ impl Client {
             self.baseurl,
             encode_path(&project.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .delete(url)
+        let response = self
+            .http_client
+            .request(::http::Method::DELETE, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new(
                 "organization",
                 &organization,
             ))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_delete_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24429,7 +24280,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24446,33 +24302,27 @@ impl Client {
             self.baseurl,
             encode_path(&project.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new(
                 "organization",
                 &organization,
             ))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_policy_view_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24480,7 +24330,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24498,18 +24353,17 @@ impl Client {
             self.baseurl,
             encode_path(&project.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .put(url)
+        let response = self
+            .http_client
+            .request(::http::Method::PUT, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .query(&progenitor_client::QueryParam::new(
@@ -24517,15 +24371,10 @@ impl Client {
                 &organization,
             ))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "project_policy_update_v1",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24533,7 +24382,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24553,18 +24407,17 @@ impl Client {
         sort_by: Option<types::IdSortMode>,
     ) -> Result<ResponseValue<types::UpdateableComponentResultsPage>, Error<types::Error>> {
         let url = format!("{}/v1/system/update/components", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -24573,15 +24426,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_component_version_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24589,7 +24437,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24649,18 +24502,17 @@ impl Client {
         sort_by: Option<types::IdSortMode>,
     ) -> Result<ResponseValue<types::UpdateDeploymentResultsPage>, Error<types::Error>> {
         let url = format!("{}/v1/system/update/deployments", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -24669,15 +24521,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "update_deployments_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24685,7 +24532,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24741,29 +24593,23 @@ impl Client {
             self.baseurl,
             encode_path(&id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "update_deployment_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24771,7 +24617,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24782,29 +24633,23 @@ impl Client {
         &'a self,
     ) -> Result<ResponseValue<()>, Error<types::Error>> {
         let url = format!("{}/v1/system/update/refresh", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_update_refresh",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24812,7 +24657,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24824,30 +24674,24 @@ impl Client {
         body: &'a types::SystemUpdateStart,
     ) -> Result<ResponseValue<types::UpdateDeployment>, Error<types::Error>> {
         let url = format!("{}/v1/system/update/start", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .json(&body)
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_update_start",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             202u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24855,7 +24699,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24868,29 +24717,23 @@ impl Client {
         &'a self,
     ) -> Result<ResponseValue<()>, Error<types::Error>> {
         let url = format!("{}/v1/system/update/stop", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .post(url)
+        let response = self
+            .http_client
+            .request(::http::Method::POST, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_update_stop",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             204u16 => Ok(ResponseValue::empty(response)),
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24898,7 +24741,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -24918,18 +24766,17 @@ impl Client {
         sort_by: Option<types::IdSortMode>,
     ) -> Result<ResponseValue<types::SystemUpdateResultsPage>, Error<types::Error>> {
         let url = format!("{}/v1/system/update/updates", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .query(&progenitor_client::QueryParam::new("limit", &limit))
             .query(&progenitor_client::QueryParam::new(
@@ -24938,15 +24785,10 @@ impl Client {
             ))
             .query(&progenitor_client::QueryParam::new("sort_by", &sort_by))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_update_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -24954,7 +24796,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -25010,29 +24857,23 @@ impl Client {
             self.baseurl,
             encode_path(&version.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_update_view",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -25040,7 +24881,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -25057,29 +24903,23 @@ impl Client {
             self.baseurl,
             encode_path(&version.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_update_components_list",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -25087,7 +24927,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 
@@ -25098,29 +24943,23 @@ impl Client {
         &'a self,
     ) -> Result<ResponseValue<types::SystemVersion>, Error<types::Error>> {
         let url = format!("{}/v1/system/update/version", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
+                ::http::header::ACCEPT,
+                ::http::header::HeaderValue::from_static("application/json"),
             )
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "system_version",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => ResponseValue::from_response(response).await,
             400u16..=499u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
@@ -25128,7 +24967,12 @@ impl Client {
             500u16..=599u16 => Err(Error::ErrorResponse(
                 ResponseValue::from_response(response).await?,
             )),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 }

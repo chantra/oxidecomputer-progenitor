@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
-use progenitor_client::{encode_path, ClientHooks, OperationInfo, RequestBuilderExt};
+use progenitor_client::{encode_path, HttpRequestBuilder, HttpResponse, HttpSend, OperationInfo};
 #[allow(unused_imports)]
-pub use progenitor_client::{ByteStream, ClientInfo, Error, ResponseValue};
+pub use progenitor_client::{ByteStream, Error, ResponseValue};
 /// Types used as operation parameters and responses.
 #[allow(clippy::all)]
 pub mod types {
@@ -42,9 +42,9 @@ pub mod types {
 ///Minimal API for testing parameter overrides
 ///
 ///Version: v1
-pub struct Client {
+pub struct Client<C: progenitor_client::HttpSend = progenitor_client::ReqwestClient> {
     pub(crate) baseurl: String,
-    pub(crate) client: reqwest::Client,
+    pub(crate) http_client: C,
 }
 
 impl Client {
@@ -75,32 +75,43 @@ impl Client {
     pub fn new_with_client(baseurl: &str, client: reqwest::Client) -> Self {
         Self {
             baseurl: baseurl.to_string(),
-            client,
+            http_client: progenitor_client::ReqwestClient::new(client),
         }
     }
 }
 
-impl ClientInfo<()> for Client {
-    fn api_version() -> &'static str {
-        "v1"
+/// The API version from the OpenAPI spec.
+pub const API_VERSION: &str = "v1";
+impl<C: progenitor_client::HttpSend> Client<C> {
+    /// Construct a new client with a custom HTTP client
+    /// implementing the [`HttpSend`] trait.
+    ///
+    /// This enables using alternative HTTP backends such as
+    /// tower services.
+    ///
+    /// `baseurl` is the base URL to which requests are made,
+    /// and should include a scheme and hostname, as well as port
+    /// and a path stem if applicable.
+    pub fn new_with_http(baseurl: &str, http_client: C) -> Self {
+        Self {
+            baseurl: baseurl.to_string(),
+            http_client,
+        }
     }
 
-    fn baseurl(&self) -> &str {
+    /// Get the base URL to which requests are made.
+    pub fn baseurl(&self) -> &str {
         self.baseurl.as_str()
     }
 
-    fn client(&self) -> &reqwest::Client {
-        &self.client
-    }
-
-    fn inner(&self) -> &() {
-        &()
+    /// Get a reference to the underlying HTTP client.
+    pub fn http_client(&self) -> &C {
+        &self.http_client
     }
 }
 
-impl ClientHooks<()> for &Client {}
 #[allow(clippy::all)]
-impl Client {
+impl<C: progenitor_client::HttpSend> Client<C> {
     ///Gets a key
     ///
     ///Sends a `GET` request to `/key`
@@ -116,32 +127,31 @@ impl Client {
         unique_key: Option<&'a str>,
     ) -> Result<ResponseValue<()>, Error<()>> {
         let url = format!("{}/key", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        let mut header_map = ::http::header::HeaderMap::with_capacity(1usize);
         header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+            ::http::header::HeaderName::from_static("api-version"),
+            ::http::header::HeaderValue::from_static(API_VERSION),
         );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
+        let response = self
+            .http_client
+            .request(::http::Method::GET, url)
             .query(&progenitor_client::QueryParam::new("key", &key))
             .query(&progenitor_client::QueryParam::new(
                 "uniqueKey",
                 &unique_key,
             ))
             .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "key_get",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
+            .send()
+            .await
+            .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+        match progenitor_client::HttpResponse::status(&response).as_u16() {
             200u16 => Ok(ResponseValue::empty(response)),
-            _ => Err(Error::UnexpectedResponse(response)),
+            _ => Err(Error::UnexpectedResponse(
+                progenitor_client::UnexpectedResponse {
+                    status: progenitor_client::HttpResponse::status(&response),
+                    headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                },
+            )),
         }
     }
 }

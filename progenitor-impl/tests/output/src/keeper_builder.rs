@@ -1,7 +1,7 @@
 #[allow(unused_imports)]
-use progenitor_client::{encode_path, ClientHooks, OperationInfo, RequestBuilderExt};
+use progenitor_client::{encode_path, HttpRequestBuilder, HttpResponse, HttpSend, OperationInfo};
 #[allow(unused_imports)]
-pub use progenitor_client::{ByteStream, ClientInfo, Error, ResponseValue};
+pub use progenitor_client::{ByteStream, Error, ResponseValue};
 /// Types used as operation parameters and responses.
 #[allow(clippy::all)]
 pub mod types {
@@ -1204,9 +1204,9 @@ pub mod types {
 ///report execution of cron jobs through a mechanism other than mail
 ///
 ///Version: 1.0
-pub struct Client {
+pub struct Client<C: progenitor_client::HttpSend = progenitor_client::ReqwestClient> {
     pub(crate) baseurl: String,
-    pub(crate) client: reqwest::Client,
+    pub(crate) http_client: C,
 }
 
 impl Client {
@@ -1237,31 +1237,42 @@ impl Client {
     pub fn new_with_client(baseurl: &str, client: reqwest::Client) -> Self {
         Self {
             baseurl: baseurl.to_string(),
-            client,
+            http_client: progenitor_client::ReqwestClient::new(client),
         }
     }
 }
 
-impl ClientInfo<()> for Client {
-    fn api_version() -> &'static str {
-        "1.0"
+/// The API version from the OpenAPI spec.
+pub const API_VERSION: &str = "1.0";
+impl<C: progenitor_client::HttpSend> Client<C> {
+    /// Construct a new client with a custom HTTP client
+    /// implementing the [`HttpSend`] trait.
+    ///
+    /// This enables using alternative HTTP backends such as
+    /// tower services.
+    ///
+    /// `baseurl` is the base URL to which requests are made,
+    /// and should include a scheme and hostname, as well as port
+    /// and a path stem if applicable.
+    pub fn new_with_http(baseurl: &str, http_client: C) -> Self {
+        Self {
+            baseurl: baseurl.to_string(),
+            http_client,
+        }
     }
 
-    fn baseurl(&self) -> &str {
+    /// Get the base URL to which requests are made.
+    pub fn baseurl(&self) -> &str {
         self.baseurl.as_str()
     }
 
-    fn client(&self) -> &reqwest::Client {
-        &self.client
-    }
-
-    fn inner(&self) -> &() {
-        &()
+    /// Get a reference to the underlying HTTP client.
+    pub fn http_client(&self) -> &C {
+        &self.http_client
     }
 }
 
-impl ClientHooks<()> for &Client {}
-impl Client {
+impl<C: progenitor_client::HttpSend> Client<C> {
     ///Sends a `POST` request to `/enrol`
     ///
     ///Arguments:
@@ -1274,7 +1285,7 @@ impl Client {
     ///    .send()
     ///    .await;
     /// ```
-    pub fn enrol(&self) -> builder::Enrol<'_> {
+    pub fn enrol(&self) -> builder::Enrol<'_, C> {
         builder::Enrol::new(self)
     }
 
@@ -1288,7 +1299,7 @@ impl Client {
     ///    .send()
     ///    .await;
     /// ```
-    pub fn global_jobs(&self) -> builder::GlobalJobs<'_> {
+    pub fn global_jobs(&self) -> builder::GlobalJobs<'_, C> {
         builder::GlobalJobs::new(self)
     }
 
@@ -1302,7 +1313,7 @@ impl Client {
     ///    .send()
     ///    .await;
     /// ```
-    pub fn ping(&self) -> builder::Ping<'_> {
+    pub fn ping(&self) -> builder::Ping<'_, C> {
         builder::Ping::new(self)
     }
 
@@ -1318,7 +1329,7 @@ impl Client {
     ///    .send()
     ///    .await;
     /// ```
-    pub fn report_finish(&self) -> builder::ReportFinish<'_> {
+    pub fn report_finish(&self) -> builder::ReportFinish<'_, C> {
         builder::ReportFinish::new(self)
     }
 
@@ -1334,7 +1345,7 @@ impl Client {
     ///    .send()
     ///    .await;
     /// ```
-    pub fn report_output(&self) -> builder::ReportOutput<'_> {
+    pub fn report_output(&self) -> builder::ReportOutput<'_, C> {
         builder::ReportOutput::new(self)
     }
 
@@ -1350,7 +1361,7 @@ impl Client {
     ///    .send()
     ///    .await;
     /// ```
-    pub fn report_start(&self) -> builder::ReportStart<'_> {
+    pub fn report_start(&self) -> builder::ReportStart<'_, C> {
         builder::ReportStart::new(self)
     }
 }
@@ -1361,21 +1372,21 @@ pub mod builder {
     use super::types;
     #[allow(unused_imports)]
     use super::{
-        encode_path, ByteStream, ClientHooks, ClientInfo, Error, OperationInfo, RequestBuilderExt,
-        ResponseValue,
+        encode_path, ByteStream, Error, HttpRequestBuilder, HttpResponse, HttpSend, OperationInfo,
+        ResponseValue, API_VERSION,
     };
     ///Builder for [`Client::enrol`]
     ///
     ///[`Client::enrol`]: super::Client::enrol
     #[derive(Debug, Clone)]
-    pub struct Enrol<'a> {
-        client: &'a super::Client,
+    pub struct Enrol<'a, C: progenitor_client::HttpSend = progenitor_client::ReqwestClient> {
+        client: &'a super::Client<C>,
         authorization: Result<::std::string::String, String>,
         body: Result<types::builder::EnrolBody, String>,
     }
 
-    impl<'a> Enrol<'a> {
-        pub fn new(client: &'a super::Client) -> Self {
+    impl<'a, C: progenitor_client::HttpSend> Enrol<'a, C> {
+        pub fn new(client: &'a super::Client<C>) -> Self {
             Self {
                 client: client,
                 authorization: Err("authorization was not initialized".to_string()),
@@ -1425,29 +1436,28 @@ pub mod builder {
                 .and_then(|v| types::EnrolBody::try_from(v).map_err(|e| e.to_string()))
                 .map_err(Error::InvalidRequest)?;
             let url = format!("{}/enrol", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
+            let mut header_map = ::http::header::HeaderMap::with_capacity(2usize);
             header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(API_VERSION),
             );
             header_map.append("Authorization", authorization.to_string().try_into()?);
-            #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .post(url)
+            let response = client
+                .http_client
+                .request(::http::Method::POST, url)
                 .json(&body)
                 .headers(header_map)
-                .build()?;
-            let info = OperationInfo {
-                operation_id: "enrol",
-            };
-            client.pre(&mut request, &info).await?;
-            let result = client.exec(request, &info).await;
-            client.post(&result, &info).await?;
-            let response = result?;
-            match response.status().as_u16() {
+                .send()
+                .await
+                .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+            match progenitor_client::HttpResponse::status(&response).as_u16() {
                 201u16 => Ok(ResponseValue::empty(response)),
-                _ => Err(Error::UnexpectedResponse(response)),
+                _ => Err(Error::UnexpectedResponse(
+                    progenitor_client::UnexpectedResponse {
+                        status: progenitor_client::HttpResponse::status(&response),
+                        headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                    },
+                )),
             }
         }
     }
@@ -1456,13 +1466,13 @@ pub mod builder {
     ///
     ///[`Client::global_jobs`]: super::Client::global_jobs
     #[derive(Debug, Clone)]
-    pub struct GlobalJobs<'a> {
-        client: &'a super::Client,
+    pub struct GlobalJobs<'a, C: progenitor_client::HttpSend = progenitor_client::ReqwestClient> {
+        client: &'a super::Client<C>,
         authorization: Result<::std::string::String, String>,
     }
 
-    impl<'a> GlobalJobs<'a> {
-        pub fn new(client: &'a super::Client) -> Self {
+    impl<'a, C: progenitor_client::HttpSend> GlobalJobs<'a, C> {
+        pub fn new(client: &'a super::Client<C>) -> Self {
             Self {
                 client: client,
                 authorization: Err("authorization was not initialized".to_string()),
@@ -1487,32 +1497,31 @@ pub mod builder {
             } = self;
             let authorization = authorization.map_err(Error::InvalidRequest)?;
             let url = format!("{}/global/jobs", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
+            let mut header_map = ::http::header::HeaderMap::with_capacity(2usize);
             header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(API_VERSION),
             );
             header_map.append("Authorization", authorization.to_string().try_into()?);
-            #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .get(url)
+            let response = client
+                .http_client
+                .request(::http::Method::GET, url)
                 .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                    ::http::header::ACCEPT,
+                    ::http::header::HeaderValue::from_static("application/json"),
                 )
                 .headers(header_map)
-                .build()?;
-            let info = OperationInfo {
-                operation_id: "global_jobs",
-            };
-            client.pre(&mut request, &info).await?;
-            let result = client.exec(request, &info).await;
-            client.post(&result, &info).await?;
-            let response = result?;
-            match response.status().as_u16() {
+                .send()
+                .await
+                .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+            match progenitor_client::HttpResponse::status(&response).as_u16() {
                 201u16 => ResponseValue::from_response(response).await,
-                _ => Err(Error::UnexpectedResponse(response)),
+                _ => Err(Error::UnexpectedResponse(
+                    progenitor_client::UnexpectedResponse {
+                        status: progenitor_client::HttpResponse::status(&response),
+                        headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                    },
+                )),
             }
         }
     }
@@ -1521,13 +1530,13 @@ pub mod builder {
     ///
     ///[`Client::ping`]: super::Client::ping
     #[derive(Debug, Clone)]
-    pub struct Ping<'a> {
-        client: &'a super::Client,
+    pub struct Ping<'a, C: progenitor_client::HttpSend = progenitor_client::ReqwestClient> {
+        client: &'a super::Client<C>,
         authorization: Result<::std::string::String, String>,
     }
 
-    impl<'a> Ping<'a> {
-        pub fn new(client: &'a super::Client) -> Self {
+    impl<'a, C: progenitor_client::HttpSend> Ping<'a, C> {
+        pub fn new(client: &'a super::Client<C>) -> Self {
             Self {
                 client: client,
                 authorization: Err("authorization was not initialized".to_string()),
@@ -1552,32 +1561,31 @@ pub mod builder {
             } = self;
             let authorization = authorization.map_err(Error::InvalidRequest)?;
             let url = format!("{}/ping", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
+            let mut header_map = ::http::header::HeaderMap::with_capacity(2usize);
             header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(API_VERSION),
             );
             header_map.append("Authorization", authorization.to_string().try_into()?);
-            #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .get(url)
+            let response = client
+                .http_client
+                .request(::http::Method::GET, url)
                 .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                    ::http::header::ACCEPT,
+                    ::http::header::HeaderValue::from_static("application/json"),
                 )
                 .headers(header_map)
-                .build()?;
-            let info = OperationInfo {
-                operation_id: "ping",
-            };
-            client.pre(&mut request, &info).await?;
-            let result = client.exec(request, &info).await;
-            client.post(&result, &info).await?;
-            let response = result?;
-            match response.status().as_u16() {
+                .send()
+                .await
+                .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+            match progenitor_client::HttpResponse::status(&response).as_u16() {
                 201u16 => ResponseValue::from_response(response).await,
-                _ => Err(Error::UnexpectedResponse(response)),
+                _ => Err(Error::UnexpectedResponse(
+                    progenitor_client::UnexpectedResponse {
+                        status: progenitor_client::HttpResponse::status(&response),
+                        headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                    },
+                )),
             }
         }
     }
@@ -1586,14 +1594,14 @@ pub mod builder {
     ///
     ///[`Client::report_finish`]: super::Client::report_finish
     #[derive(Debug, Clone)]
-    pub struct ReportFinish<'a> {
-        client: &'a super::Client,
+    pub struct ReportFinish<'a, C: progenitor_client::HttpSend = progenitor_client::ReqwestClient> {
+        client: &'a super::Client<C>,
         authorization: Result<::std::string::String, String>,
         body: Result<types::builder::ReportFinishBody, String>,
     }
 
-    impl<'a> ReportFinish<'a> {
-        pub fn new(client: &'a super::Client) -> Self {
+    impl<'a, C: progenitor_client::HttpSend> ReportFinish<'a, C> {
+        pub fn new(client: &'a super::Client<C>) -> Self {
             Self {
                 client: client,
                 authorization: Err("authorization was not initialized".to_string()),
@@ -1645,33 +1653,32 @@ pub mod builder {
                 .and_then(|v| types::ReportFinishBody::try_from(v).map_err(|e| e.to_string()))
                 .map_err(Error::InvalidRequest)?;
             let url = format!("{}/report/finish", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
+            let mut header_map = ::http::header::HeaderMap::with_capacity(2usize);
             header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(API_VERSION),
             );
             header_map.append("Authorization", authorization.to_string().try_into()?);
-            #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .post(url)
+            let response = client
+                .http_client
+                .request(::http::Method::POST, url)
                 .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                    ::http::header::ACCEPT,
+                    ::http::header::HeaderValue::from_static("application/json"),
                 )
                 .json(&body)
                 .headers(header_map)
-                .build()?;
-            let info = OperationInfo {
-                operation_id: "report_finish",
-            };
-            client.pre(&mut request, &info).await?;
-            let result = client.exec(request, &info).await;
-            client.post(&result, &info).await?;
-            let response = result?;
-            match response.status().as_u16() {
+                .send()
+                .await
+                .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+            match progenitor_client::HttpResponse::status(&response).as_u16() {
                 201u16 => ResponseValue::from_response(response).await,
-                _ => Err(Error::UnexpectedResponse(response)),
+                _ => Err(Error::UnexpectedResponse(
+                    progenitor_client::UnexpectedResponse {
+                        status: progenitor_client::HttpResponse::status(&response),
+                        headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                    },
+                )),
             }
         }
     }
@@ -1680,14 +1687,14 @@ pub mod builder {
     ///
     ///[`Client::report_output`]: super::Client::report_output
     #[derive(Debug, Clone)]
-    pub struct ReportOutput<'a> {
-        client: &'a super::Client,
+    pub struct ReportOutput<'a, C: progenitor_client::HttpSend = progenitor_client::ReqwestClient> {
+        client: &'a super::Client<C>,
         authorization: Result<::std::string::String, String>,
         body: Result<types::builder::ReportOutputBody, String>,
     }
 
-    impl<'a> ReportOutput<'a> {
-        pub fn new(client: &'a super::Client) -> Self {
+    impl<'a, C: progenitor_client::HttpSend> ReportOutput<'a, C> {
+        pub fn new(client: &'a super::Client<C>) -> Self {
             Self {
                 client: client,
                 authorization: Err("authorization was not initialized".to_string()),
@@ -1739,33 +1746,32 @@ pub mod builder {
                 .and_then(|v| types::ReportOutputBody::try_from(v).map_err(|e| e.to_string()))
                 .map_err(Error::InvalidRequest)?;
             let url = format!("{}/report/output", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
+            let mut header_map = ::http::header::HeaderMap::with_capacity(2usize);
             header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(API_VERSION),
             );
             header_map.append("Authorization", authorization.to_string().try_into()?);
-            #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .post(url)
+            let response = client
+                .http_client
+                .request(::http::Method::POST, url)
                 .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                    ::http::header::ACCEPT,
+                    ::http::header::HeaderValue::from_static("application/json"),
                 )
                 .json(&body)
                 .headers(header_map)
-                .build()?;
-            let info = OperationInfo {
-                operation_id: "report_output",
-            };
-            client.pre(&mut request, &info).await?;
-            let result = client.exec(request, &info).await;
-            client.post(&result, &info).await?;
-            let response = result?;
-            match response.status().as_u16() {
+                .send()
+                .await
+                .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+            match progenitor_client::HttpResponse::status(&response).as_u16() {
                 201u16 => ResponseValue::from_response(response).await,
-                _ => Err(Error::UnexpectedResponse(response)),
+                _ => Err(Error::UnexpectedResponse(
+                    progenitor_client::UnexpectedResponse {
+                        status: progenitor_client::HttpResponse::status(&response),
+                        headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                    },
+                )),
             }
         }
     }
@@ -1774,14 +1780,14 @@ pub mod builder {
     ///
     ///[`Client::report_start`]: super::Client::report_start
     #[derive(Debug, Clone)]
-    pub struct ReportStart<'a> {
-        client: &'a super::Client,
+    pub struct ReportStart<'a, C: progenitor_client::HttpSend = progenitor_client::ReqwestClient> {
+        client: &'a super::Client<C>,
         authorization: Result<::std::string::String, String>,
         body: Result<types::builder::ReportStartBody, String>,
     }
 
-    impl<'a> ReportStart<'a> {
-        pub fn new(client: &'a super::Client) -> Self {
+    impl<'a, C: progenitor_client::HttpSend> ReportStart<'a, C> {
+        pub fn new(client: &'a super::Client<C>) -> Self {
             Self {
                 client: client,
                 authorization: Err("authorization was not initialized".to_string()),
@@ -1831,33 +1837,32 @@ pub mod builder {
                 .and_then(|v| types::ReportStartBody::try_from(v).map_err(|e| e.to_string()))
                 .map_err(Error::InvalidRequest)?;
             let url = format!("{}/report/start", client.baseurl,);
-            let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
+            let mut header_map = ::http::header::HeaderMap::with_capacity(2usize);
             header_map.append(
-                ::reqwest::header::HeaderName::from_static("api-version"),
-                ::reqwest::header::HeaderValue::from_static(super::Client::api_version()),
+                ::http::header::HeaderName::from_static("api-version"),
+                ::http::header::HeaderValue::from_static(API_VERSION),
             );
             header_map.append("Authorization", authorization.to_string().try_into()?);
-            #[allow(unused_mut)]
-            let mut request = client
-                .client
-                .post(url)
+            let response = client
+                .http_client
+                .request(::http::Method::POST, url)
                 .header(
-                    ::reqwest::header::ACCEPT,
-                    ::reqwest::header::HeaderValue::from_static("application/json"),
+                    ::http::header::ACCEPT,
+                    ::http::header::HeaderValue::from_static("application/json"),
                 )
                 .json(&body)
                 .headers(header_map)
-                .build()?;
-            let info = OperationInfo {
-                operation_id: "report_start",
-            };
-            client.pre(&mut request, &info).await?;
-            let result = client.exec(request, &info).await;
-            client.post(&result, &info).await?;
-            let response = result?;
-            match response.status().as_u16() {
+                .send()
+                .await
+                .map_err(|e| Error::CommunicationError(Box::new(e)))?;
+            match progenitor_client::HttpResponse::status(&response).as_u16() {
                 201u16 => ResponseValue::from_response(response).await,
-                _ => Err(Error::UnexpectedResponse(response)),
+                _ => Err(Error::UnexpectedResponse(
+                    progenitor_client::UnexpectedResponse {
+                        status: progenitor_client::HttpResponse::status(&response),
+                        headers: progenitor_client::HttpResponse::headers(&response).clone(),
+                    },
+                )),
             }
         }
     }

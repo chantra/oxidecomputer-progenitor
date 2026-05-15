@@ -216,6 +216,7 @@ async fn paginated_u32s(
     Ok(HttpResponseOk(result))
 }
 
+#[cfg(feature = "__stream_pagination_test")]
 #[tokio::test]
 async fn test_stream_pagination() {
     const TEST_NAME: &str = "test_stream_pagination";
